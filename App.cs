@@ -14,7 +14,7 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Web.Script.Serialization;
 using System.Collections.Generic;
-[assembly: AssemblyVersion("0.1.3.0")]
+[assembly: AssemblyVersion("0.1.4.0")]
 class App {
     static string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"RazZapret");
     static string data = Path.Combine(root,"engine");
@@ -22,14 +22,14 @@ class App {
     static JavaScriptSerializer json = new JavaScriptSerializer();
     public class Options {
         public string profile="general.bat", version="2.0.0";
-        public bool ready=false;
+        public bool ready=false, shortcutAsked=false;
         public bool launch=true, update=false, test=true, close=false;
         public DateTime last=DateTime.UtcNow;
     }
     static Options opt=new Options();
     static Window win;
     static ComboBox profile;
-    static bool busy,allowClose;
+    static bool busy;
     static System.Threading.Mutex mutexHandle;
     static T Find<T>(string name) where T:class { return win.FindName(name) as T; }
     static void Info(string s){Find<TextBlock>("Detail").Text=s; Find<TextBlock>("Info").Text=s; }
@@ -69,17 +69,40 @@ class App {
         profile.SelectedItem=opt.profile;
         if(profile.SelectedIndex<0) profile.SelectedItem="general.bat";
     }
+    static string BackgroundProfile(string source){
+        // START /MIN creates a separate console for every profile. /B shares the hidden host.
+        var launch=new System.Text.RegularExpressions.Regex(
+            @"(?im)^[ \t]*start[ \t]+""[^""\r\n]*""[ \t]+/min[ \t]+(?=""%BIN%winws2?\.exe"")");
+        if(launch.Matches(source).Count!=1)
+            throw new InvalidDataException("Неизвестный формат запуска BAT. Проверь обновления RazZapret.");
+        return launch.Replace(source,"start \"\" /b ");
+    }
+    static async Task RunProfile(string script){
+        string temp=Path.Combine(data,"rz-"+Guid.NewGuid().ToString("N")+".cmd");
+        try{
+            File.WriteAllText(temp,script,new System.Text.UTF8Encoding(false));
+            var psi=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,"cmd.exe"),
+                "/d /q /c "+Path.GetFileName(temp)){
+                WorkingDirectory=data,UseShellExecute=false,CreateNoWindow=true,
+                WindowStyle=ProcessWindowStyle.Hidden};
+            psi.EnvironmentVariables["NO_UPDATE_CHECK"]="1";
+            using(var proc=Process.Start(psi)){
+                if(!await Task.Run(()=>proc.WaitForExit(15000))){
+                    if(!proc.HasExited)proc.Kill();
+                    proc.WaitForExit();
+                    throw new TimeoutException("Запуск BAT занял слишком много времени. Проверь службы Zapret.");
+                }
+                if(proc.ExitCode!=0)throw new IOException("Ошибка запуска BAT, код "+proc.ExitCode+".");
+            }
+        }finally{File.Delete(temp);}
+    }
     static async Task Start(string name){
         if(!Directory.GetFiles(data,"general*.bat").Contains(Path.Combine(data,name)) ||
            name.IndexOfAny("&|<>^%!\"".ToCharArray())>=0) throw new Exception("Проверьте выбранный BAT");
-        Stop();
+        string script=BackgroundProfile(File.ReadAllText(Path.Combine(data,name)));
         if(Outside())throw new Exception("Уже работает другая копия Zapret. Открой «Старые версии и кэш».");
-        var psi=new ProcessStartInfo("cmd.exe","/d /c \"\""+name+"\"\""){
-            WorkingDirectory=data,UseShellExecute=false,CreateNoWindow=true};
-        psi.EnvironmentVariables["NO_UPDATE_CHECK"]="1";
-        using(var proc=Process.Start(psi)){
-            await Task.Run(()=>proc.WaitForExit(10000));
-        }
+        Stop();
+        await RunProfile(script);
         await Task.Delay(1500);
         for(int i=0;i<6 && Running()==null;i++)await Task.Delay(250);
         Status();
@@ -191,11 +214,11 @@ class App {
     static async Task<bool> Update(bool install,bool launcher){
         string repo=launcher?"ramslolx/razzapret":"Flowseal/zapret-discord-youtube";
         using(var web=new Client()){
-            web.Headers["User-Agent"]="RazZapret/0.1.3";
+            web.Headers["User-Agent"]="RazZapret/0.1.4";
             string raw=await Task.Run(()=>web.DownloadString("https://api.github.com/repos/"+repo+"/releases/latest"));
             var release=json.Deserialize<Release>(raw);
             string version=release.tag_name.TrimStart('v');
-            if(new Version(version)<=new Version(launcher?"0.1.3":opt.version)) return false;
+            if(new Version(version)<=new Version(launcher?"0.1.4":opt.version)) return false;
             if(!install)return true;
             Btn("UpdateBtn").Content="Обновляем…";
             var asset=release.assets.Single(a=>launcher?a.name=="RazZapret.exe":a.name.EndsWith(".zip"));
@@ -244,7 +267,7 @@ class App {
         if(startup&&opt.launch&&allowLaunch){
             if(opt.test&&(DateTime.UtcNow-opt.last).TotalDays>=7){await Compare();if(messages.Count>0)Info(msg);}
             else if(Running()==null)await Start(opt.profile);
-            if(opt.close&&!pending&&messages.Count==0){allowClose=true;win.Close();}
+            if(!pending&&messages.Count==0)ScheduleClose();
         }
     }
 
@@ -513,7 +536,7 @@ class App {
     static async Task<bool> Ask(string title,string detail,string action){
         await Prompt(null,title,detail);
         Btn("Yes").Content=action;
-        Btn("Yes").Background=new SolidColorBrush(action=="Повторить"?Color.FromRgb(57,233,151):Color.FromRgb(255,76,94));
+        Btn("Yes").Background=new SolidColorBrush(action=="Повторить"||action=="Создать ярлык"?Color.FromRgb(57,233,151):Color.FromRgb(255,76,94));
         answer=new TaskCompletionSource<bool>();
         Find<FrameworkElement>("Answers").Visibility=Visibility.Visible;
         Reveal(Find<FrameworkElement>("Answers"),640,14);
@@ -752,6 +775,88 @@ class App {
             String.Join(", ",pending.Select(p=>Path.GetFileName(Path.GetDirectoryName(p))+" / "+Path.GetFileName(p))),"Повторить"));
         Info("Пропущено папок кэша: "+pending.Count+".");
     }
+    static string MakeShortcut(string desktop,string exe){
+        if(!Directory.Exists(desktop))throw new DirectoryNotFoundException("Рабочий стол недоступен.");
+        string link=Path.Combine(desktop,"RazZapret.lnk");
+        dynamic shell=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell",true));
+        dynamic shortcut=shell.CreateShortcut(link);
+        try{
+            if(File.Exists(link)){
+                if(String.Equals((string)shortcut.TargetPath,exe,StringComparison.OrdinalIgnoreCase))
+                    return "Ярлык RazZapret уже есть на рабочем столе.";
+                throw new IOException("Ярлык RazZapret уже указывает на другой файл. Переименуй старый ярлык и повтори.");
+            }
+            shortcut.TargetPath=exe;
+            shortcut.WorkingDirectory=Path.GetDirectoryName(exe);
+            shortcut.IconLocation=exe+",0";
+            shortcut.Description="RazZapret";
+            shortcut.Save();
+            if(!File.Exists(link))throw new IOException("Windows не сохранила ярлык.");
+            return "Ярлык RazZapret создан на рабочем столе.";
+        }finally{
+            System.Runtime.InteropServices.Marshal.FinalReleaseComObject((object)shortcut);
+            System.Runtime.InteropServices.Marshal.FinalReleaseComObject((object)shell);
+        }
+    }
+    static string DesktopShortcut(){
+        return MakeShortcut(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
+                            Assembly.GetExecutingAssembly().Location);
+    }
+    static async Task OfferShortcut(){
+        if(opt.shortcutAsked)return;
+        Find<TextBlock>("Step").Text="БЫСТРЫЙ ЗАПУСК";
+        bool create=await Ask("Добавить ярлык на рабочий стол?",
+            "Открывай RazZapret с рабочего стола. Ярлык будет вести к текущему файлу программы.","Создать ярлык");
+        if(create){
+            string result;
+            try{result=DesktopShortcut();}
+            catch(Exception e){result=e.Message;}
+            await Prompt(null,"Ярлык RazZapret",result);
+            await Task.Delay(2300);
+        }
+        opt.shortcutAsked=true;
+        Save();
+    }
+    static bool keepOpen;
+    static readonly System.Windows.Threading.DispatcherTimer closeTimer=
+        new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(1)};
+    static int remaining;
+    static void Stay(){
+        keepOpen=true;
+        closeTimer.Stop();
+        Btn("Stay").Visibility=Visibility.Collapsed;
+    }
+    static void CloseTick(object sender,EventArgs args){
+        if(keepOpen||busy||!opt.close||Running()==null){
+            Stay();
+            Status();
+            return;
+        }
+        if(--remaining==0){
+            closeTimer.Stop();
+            win.Close();
+            return;
+        }
+        Btn("Stay").Content="Окно закроется через "+remaining+" с   ·   Оставить открытым";
+    }
+    static void ScheduleClose(){
+        if(keepOpen||!opt.close)return;
+        remaining=8;
+        Btn("Stay").Content="Окно закроется через 8 с   ·   Оставить открытым";
+        Btn("Stay").Visibility=Visibility.Visible;
+        closeTimer.Start();
+    }
+    static void StartupControls(){
+        closeTimer.Tick+=CloseTick;
+        Btn("Stay").Click+=delegate{Stay();};
+        win.PreviewMouseDown+=delegate{Stay();};
+        win.PreviewKeyDown+=delegate{Stay();};
+        win.Closed+=delegate{closeTimer.Stop();};
+        Btn("Shortcut").Click+=delegate{
+            try{Info(DesktopShortcut());}
+            catch(Exception e){Info(e.Message);}
+        };
+    }
     static async Task Setup(bool first){
         Page("Setup");
         Progress(2);
@@ -763,6 +868,7 @@ class App {
                 Find<TextBlock>("TitleText").Text="Добро пожаловать в RazZapret";
                 Info("Проверим старые установки и подберём профиль для твоего подключения.");
                 await Task.Delay(2350);
+                await OfferShortcut();
             }
             Progress(10);
             await Prompt(first?"01   /   03     •     ПРОВЕРКА":"01   /   02     •     ПРОВЕРКА","Ищем другие копии Zapret","Проверяем папки, процессы и службы Windows");
@@ -838,7 +944,7 @@ class App {
                 Toggle("AutoTest",opt.test,x=>opt.test=x);
                 Toggle("AutoClose",opt.close,x=>opt.close=x);
 
-                win.Closing+=(s,e)=>{e.Cancel=busy&&answer==null&&!allowClose;};
+                win.Closing+=(s,e)=>{e.Cancel=busy&&answer==null;};
                 Find<Button>("CloseBtn").Click+=delegate{win.Close();};
                 Find<Button>("StartBtn").Click+=delegate{Run(async delegate{Info("Запускаем "+opt.profile+"…");await Start(opt.profile);Info("Активен "+opt.profile);});};
                 Find<Button>("StopBtn").Click+=delegate{Run(async delegate{Stop();Info("Zapret остановлен");await Task.Yield();});};
@@ -852,7 +958,9 @@ class App {
                     var p=Process.Start(new ProcessStartInfo("cmd.exe","/d /c service.bat"){WorkingDirectory=data});
                     await Task.Run(()=>p.WaitForExit());Status();
                 });};
-                if(opt.ready)Find<FrameworkElement>("Setup").Visibility=Visibility.Collapsed;
+                StartupControls();
+                keepOpen=!opt.ready||!opt.shortcutAsked;
+                if(opt.ready&&opt.shortcutAsked)Find<FrameworkElement>("Setup").Visibility=Visibility.Collapsed;
                 win.ContentRendered+=delegate{Run(async delegate{
                     if(!opt.ready){
                         string error=null;
@@ -863,7 +971,13 @@ class App {
                             return;
                         }
                     }
-                    else Page("Home");
+                    else{
+                        if(!opt.shortcutAsked){
+                            Page("Setup");
+                            try{await OfferShortcut();}
+                            finally{Page("Home");}
+                        }else Page("Home");
+                    }
                     await Check(true);
                 });};
                 new Application().Run(win);
