@@ -34,8 +34,8 @@ jobs:
         with:
           path: packages
           merge-multiple: true
-      - name: Publish RazZapret 0.3.2
+      - name: Publish RazZapret 0.3.3
         run: |
-          gh release create v0.3.2 packages/RazZapret.exe packages/RazZapret-Linux-x64.tar.gz packages/RazZapret-macOS-arm64.zip --target "$GITHUB_SHA" --title "RazZapret 0.3.2" --notes-file README.md --latest
+          gh release create v0.3.3 packages/RazZapret.exe packages/RazZapret-Linux-x64.tar.gz packages/RazZapret-macOS-arm64.zip --target "$GITHUB_SHA" --title "RazZapret 0.3.3" --notes-file README.md --latest
         env:
           GH_TOKEN: ${{ github.token }}

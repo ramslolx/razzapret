@@ -169,7 +169,7 @@ def diagnose():
             continue
         try:
             start = time.monotonic()
-            req = urllib.request.Request("https://" + host, headers={"User-Agent": "RazZapret/0.3.2"})
+            req = urllib.request.Request("https://" + host, headers={"User-Agent": "RazZapret/0.3.3"})
             with urllib.request.urlopen(req, timeout=4):
                 lines.append(f"{host} · HTTPS ✓ {int(1000*(time.monotonic()-start))} мс")
         except OSError as err:
@@ -212,7 +212,7 @@ class Launcher:
         self.testing = "--test-ui" in sys.argv
         self.service = None if self.testing else unit()
         self.running = active(self.service)
-        window.title("RazZapret 0.3.2")
+        window.title("RazZapret 0.3.3")
         window.geometry("630x735")
         window.minsize(465, 360)
         window.protocol("WM_DELETE_WINDOW", self.close)
@@ -227,9 +227,6 @@ class Launcher:
         self.mode = tk.StringVar(value=NATIVE if self.running else self.data.get("mode", NATIVE))
         self.pause = tk.BooleanVar(value=self.data.get("pause", False))
         view = tk.Canvas(window, bg=BG, highlightthickness=0, yscrollincrement=1)
-        scroll = ttk.Scrollbar(window, command=view.yview)
-        scroll.pack(side="right", fill="y")
-        view.configure(yscrollcommand=scroll.set)
         view.pack(fill="both", expand=True)
         main = tk.Frame(view, bg=BG, padx=20, pady=14)
         item = view.create_window(0, 0, window=main, anchor="nw")
@@ -261,7 +258,7 @@ class Launcher:
                 b.bind(event, lambda _, action=callback: action() if not self.busy else None)
             return b
 
-        label("RazZapret    0.3.2", 20)
+        label("RazZapret    0.3.3", 20)
         self.planet = tk.Canvas(main, bg=BG, height=92, highlightthickness=0)
         self.planet.pack(fill="x")
         self.phase, self.speed, self.blend = 0., 0., 0.
@@ -302,6 +299,7 @@ class Launcher:
             self.options[name] = flag
             tk.Checkbutton(line, text=name, variable=flag, bg=BG, fg=TEXT, selectcolor=PANEL,
                            activebackground=PANEL, activeforeground=TEXT).pack(side="left")
+        button(line, "Telegram · SOCKS5 ↗", self.telegram)
         tk.Label(self.proxy, text="Свои сайты для tpws · по одному в строке", bg=BG, fg=MUTED).pack(anchor="w")
         self.sites = tk.Text(self.proxy, height=4, bg=PANEL, fg=TEXT, insertbackground=TEXT,
                              width=35, padx=10, pady=8, highlightthickness=0)
@@ -430,6 +428,17 @@ class Launcher:
         button=ttk.Button(dialog,text="Скопировать отчёт",command=copy)
         button.pack(pady=12)
 
+    def telegram(self):
+        if not self.process or self.process.poll() is not None:
+            self.status.set("Сначала запусти встроенный tpws.")
+            return
+        link = f"tg://socks?server=127.0.0.1&port={self.active_port}"
+        try:
+            subprocess.Popen(["open" if MAC else "xdg-open", link])
+            self.status.set("Подтверди в Telegram. После остановки tpws отключи прокси в Telegram.")
+        except OSError:
+            self.status.set(f"В Telegram выбери SOCKS5 127.0.0.1:{self.active_port}")
+
     def toggle(self):
         if self.paused:
             self.paused=False
@@ -473,6 +482,7 @@ class Launcher:
                 p=self.snapshot()
                 hosts=domains(p["sites"]+" "+" ".join(PRESETS[k] for k in p["apps"]))
                 self.process=launch(int(p["port"]),hosts)
+                self.active_port=int(p["port"])
             else:
                 stop_process(self.process)
                 self.process=None

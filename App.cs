@@ -14,7 +14,7 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Web.Script.Serialization;
 using System.Collections.Generic;
-[assembly: AssemblyVersion("0.3.2.0")]
+[assembly: AssemblyVersion("0.3.3.0")]
 class App {
     static string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"RazZapret");
     static string data = Path.Combine(root,"engine");
@@ -196,7 +196,7 @@ class App {
     static async Task<int> Probe(string url){
         try{
             var req=(HttpWebRequest)WebRequest.Create(url);
-            req.UserAgent="RazZapret/0.3.2";
+            req.UserAgent="RazZapret/0.3.3";
             req.KeepAlive=false;
             req.AllowAutoRedirect=false;
             var task=req.GetResponseAsync();
@@ -316,7 +316,7 @@ class App {
     static async Task<bool> Update(bool install,bool launcher){
         string repo=launcher?"ramslolx/razzapret":"Flowseal/zapret-discord-youtube";
         using(var web=new Client()){
-            web.Headers["User-Agent"]="RazZapret/0.3.2";
+            web.Headers["User-Agent"]="RazZapret/0.3.3";
             string url="https://api.github.com/repos/"+repo+"/releases/latest";
             string raw=null;
             try{raw=await Task.Run(()=>web.DownloadString(url));}
@@ -326,12 +326,12 @@ class App {
             if(raw==null){
                 Info("Ждём сеть и повторяем запрос к GitHub…");
                 await Task.Delay(2500);
-                web.Headers["User-Agent"]="RazZapret/0.3.2";
+                web.Headers["User-Agent"]="RazZapret/0.3.3";
                 raw=await Task.Run(()=>web.DownloadString(url));
             }
             var release=json.Deserialize<Release>(raw);
             string version=release.tag_name.TrimStart('v');
-            if(new Version(version)<=new Version(launcher?"0.3.2":opt.version)) return false;
+            if(new Version(version)<=new Version(launcher?"0.3.3":opt.version)) return false;
             if(!install)return true;
             Btn("UpdateBtn").Content="Обновляем…";
             var asset=release.assets.Single(a=>launcher?a.name=="RazZapret.exe":a.name.EndsWith(".zip"));
@@ -683,6 +683,9 @@ class App {
     static void LaunchShortcut(string path){
         bool game=SteamGame(path);
         if(!game&&!LocalExe(path))throw new IOException("Файл не найден. Удали ярлык и выбери EXE заново.");
+        OpenFromDesktop(path,game?"":Path.GetDirectoryName(path));
+    }
+    static void OpenFromDesktop(string path,string directory){
         // Use the desktop shell so applications do not inherit the administrator token of the launcher.
         dynamic shell=Activator.CreateInstance(Type.GetTypeFromProgID("Shell.Application",true));
         dynamic windows=shell.Windows();
@@ -690,7 +693,20 @@ class App {
         int handle;
         dynamic desktop=windows.FindWindowSW(ref location,ref empty,8,out handle,1);
         if(desktop==null)throw new IOException("Открой Проводник и повтори запуск.");
-        desktop.Document.Application.ShellExecute(path,"",game?"":Path.GetDirectoryName(path),"open",1);
+        desktop.Document.Application.ShellExecute(path,"",directory,"open",1);
+    }
+    static string TelegramLink(string address){
+        Uri uri;
+        if(!System.Text.RegularExpressions.Regex.IsMatch(address,@"\A(?:[a-zA-Z0-9.-]+|\[[0-9a-fA-F:]+\]):[0-9]{1,5}\z")||
+            !Uri.TryCreate("socks5://"+address,UriKind.Absolute,out uri)||uri.Port<1||uri.HostNameType==UriHostNameType.Unknown)
+            throw new ArgumentException("Нужен адрес SOCKS5 в формате сервер:порт, без логина и пароля.");
+        return "tg://socks?server="+Uri.EscapeDataString(uri.DnsSafeHost)+"&port="+uri.Port;
+    }
+    static void TelegramSetup(){
+        string value=Microsoft.VisualBasic.Interaction.InputBox(
+            "Укажи свой действующий SOCKS5 (сервер:порт). Лаунчер Windows не создаёт прокси. Используй только доверенный сервер. Если нужны логин и пароль, введи их в самом Telegram.",
+            "Telegram · SOCKS5").Trim();
+        if(value.Length>0)OpenFromDesktop(TelegramLink(value),"");
     }
     static string[] AppHosts(string path){
         string[] saved;
@@ -755,6 +771,12 @@ class App {
             edit.ToolTip=domains.Length==0?"Указать сайты":String.Join(", ",domains);
             edit.Click+=delegate{try{ConfigureApp(path);}catch(Exception e){MessageBox.Show(win,e.Message);}};
             actions.Children.Add(edit);
+            if(AppName(path).Equals("Telegram",StringComparison.OrdinalIgnoreCase)){
+                var proxy=Choice("SOCKS5 ↗",false,0);
+                proxy.ToolTip="Открыть настройку своего прокси в Telegram. Для прямых подключений одних доменов недостаточно.";
+                proxy.Click+=delegate{try{TelegramSetup();}catch(Exception e){MessageBox.Show(win,e.Message,"Telegram");}};
+                actions.Children.Add(proxy);
+            }
             if(domains.Length==0){list.Children.Add(actions);continue;}
             for(int i=0;i<3;i++){
                 int mode=i-1;
@@ -949,7 +971,6 @@ class App {
         };
     }
     static void Editor(){
-        Btn("AddPhasmo").Click+=delegate{RegisterApp(Phasmo);};
         Btn("AddApp").Click+=delegate{try{AddShortcut();}catch(Exception e){MessageBox.Show(win,e.Message);}};
         var address=Find<TextBox>("Address");
         address.TextChanged+=delegate{Find<TextBlock>("Hint").Visibility=address.Text.Length==0?Visibility.Visible:Visibility.Collapsed;};
@@ -1148,6 +1169,43 @@ class App {
         string target=shell.CreateShortcut(link).TargetPath;
         if(String.Equals(target,exe,StringComparison.OrdinalIgnoreCase)||String.Equals(target,Installed,StringComparison.OrdinalIgnoreCase))TrashFile(link);
     }
+    // Only the calling launcher may be recycled. Never pass paths as shell code.
+    const string FinishRemoval=@"$ErrorActionPreference='Stop'
+Add-Type -AssemblyName Microsoft.VisualBasic
+Add-Type -AssemblyName PresentationFramework
+$p=[Diagnostics.Process]::GetProcessById([int]$env:RZ_PARENT)
+$file=$p.MainModule.FileName
+if ($file -ne $env:RZ_EXE -or [IO.Path]::GetExtension($file) -ne '.exe') {exit 2}
+function Fingerprint {
+  if ([IO.File]::GetAttributes($file) -band [IO.FileAttributes]::ReparsePoint) {throw 'Файл заменён ссылкой.'}
+  $sha=[Security.Cryptography.SHA256]::Create()
+  try { [BitConverter]::ToString($sha.ComputeHash([IO.File]::ReadAllBytes($file))) } finally { $sha.Dispose() }
+}
+$hash=Fingerprint
+[Console]::WriteLine('ready')
+if ([Console]::ReadLine() -ne 'commit') {exit}
+try {
+  if (!$p.WaitForExit(30000)) {throw 'Лаунчер ещё работает.'}
+  if (![IO.File]::Exists($file)) {exit}
+  if ((Fingerprint) -ne $hash) {throw 'Файл изменился.'}
+  [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($file,'OnlyErrorDialogs','SendToRecycleBin','ThrowException')
+} catch { [Windows.MessageBox]::Show(('Не удалось отправить в корзину: '+$file+[Environment]::NewLine+$_.Exception.Message),'RazZapret') | Out-Null }";
+    static async Task<Process> PrepareRemoval(){
+        var psi=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,@"WindowsPowerShell\v1.0\powershell.exe"),
+            "-NoLogo -NoProfile -STA -Command \""+FinishRemoval+"\""){
+            WorkingDirectory=Environment.SystemDirectory,UseShellExecute=false,CreateNoWindow=true,
+            RedirectStandardInput=true,RedirectStandardOutput=true
+        };
+        psi.EnvironmentVariables["RZ_PARENT"]=Process.GetCurrentProcess().Id.ToString();
+        psi.EnvironmentVariables["RZ_EXE"]=Assembly.GetExecutingAssembly().Location;
+        var helper=Process.Start(psi);
+        try{
+            var ready=helper.StandardOutput.ReadLineAsync();
+            if(await Task.WhenAny(ready,Task.Delay(12000))!=ready||await ready!="ready")
+                throw new IOException("Windows не подготовила удаление EXE. Закрой лаунчер и удали файл вручную: "+Assembly.GetExecutingAssembly().Location);
+            return helper;
+        }catch{helper.StandardInput.Close();helper.Dispose();throw;}
+    }
     static async Task Uninstall(bool all){
         string exe=Assembly.GetExecutingAssembly().Location;
         string title=all?"Удалить лаунчер и Zapret?":"Удалить только Zapret?";
@@ -1158,7 +1216,7 @@ class App {
         if(MessageBox.Show(win,details,title,MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
         if(!Plain(root))throw new IOException("Проверь папку RazZapret.");
         if(Directory.Exists(data)&&!OwnEngine(data))throw new IOException("Не удалось подтвердить папку движка.");
-        if(Registered())Register(false);
+        if(Registered(true))Register(false);
         Find<CheckBox>("WindowsStart").IsChecked=false;
         if(Directory.Exists(data)){
             var services=new[]{"zapret"}.Concat(driverServices).Where(n=>Owns(n,data)).ToArray();
@@ -1168,14 +1226,21 @@ class App {
         EngineUI();Save();
         Info("Zapret удалён. Лаунчер и ярлыки сохранены.");
         if(!all)return;
-        RemoveDesktopLink(exe);
-        if(!String.Equals(exe,Installed,StringComparison.OrdinalIgnoreCase))TrashFile(Installed);
-        foreach(var name in new[]{"results.txt","Flowseal-LICENSE.txt","settings.json"})TrashFile(Path.Combine(root,name));
-        try{TrashFile(exe);}
-        catch(Exception e){
-            Save();
-            throw new IOException("Windows не удалила открытый лаунчер. Закрой его и удали файл вручную: "+exe+"\n"+e.Message);
+        using(var helper=await PrepareRemoval()){
+            using(var input=helper.StandardInput){
+                RemoveDesktopLink(exe);
+                if(!String.Equals(exe,Installed,StringComparison.OrdinalIgnoreCase))TrashFile(Installed);
+                foreach(var name in new[]{"results.txt","Flowseal-LICENSE.txt","settings.json"})TrashFile(Path.Combine(root,name));
+                foreach(var dir in Directory.GetDirectories(root)){
+                    Guid id;
+                    if(!Guid.TryParseExact(Path.GetFileName(dir),"D",out id)||!Plain(dir))continue;
+                    try{if(!Directory.EnumerateFileSystemEntries(dir).Any())Directory.Delete(dir,false);}
+                    catch(IOException){}catch(UnauthorizedAccessException){}
+                }
+                input.WriteLine("commit");
+            }
         }
+        busy=false;
         Application.Current.Shutdown();
     }
     static async Task RemoveOld(string dir,string[] approved,bool installed=false){
@@ -1399,11 +1464,11 @@ class App {
         if(File.Exists(Installed))File.Replace(temp,Installed,null);
         else File.Move(temp,Installed);
     }
-    static bool Registered(){
+    static bool Registered(bool includeDisabled=false){
         dynamic folder=Scheduler().GetFolder("\\");
         try{
             dynamic task=folder.GetTask(TaskName);
-            return task.Enabled && task.Definition.Actions[1].Path==Installed && task.Definition.Actions[1].Arguments=="--login";
+            return (includeDisabled||task.Enabled) && task.Definition.Actions[1].Path==Installed && task.Definition.Actions[1].Arguments=="--login";
         }catch(System.Runtime.InteropServices.COMException ex){
             if(ex.ErrorCode==unchecked((int)0x80070002))return false;
             throw;

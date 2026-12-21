@@ -92,3 +92,12 @@ foreach($file in $profiles){
 }
 "Checked $tested profiles"
 if(Get-ChildItem "$tmp/*.cmd"){throw "temporary script remains"}
+
+if($w.FindName('AddPhasmo')){throw 'Unexpected Steam game shortcut button'}
+if($w.FindName('Viewport').VerticalScrollBarVisibility -ne 'Hidden'){throw 'Viewport scrollbar'}
+if((Invoke-LauncherTest TelegramLink @('127.0.0.1:1080')) -ne 'tg://socks?server=127.0.0.1&port=1080'){throw 'Telegram URI'}
+foreach($addr in @('wrong','a:0','a:65536','a:123?extra','user:pass@address:123')){
+    $bad=$false
+    try{Invoke-LauncherTest TelegramLink @($addr)}catch{$bad=$true}
+    if(!$bad){throw 'bad address'}
+}

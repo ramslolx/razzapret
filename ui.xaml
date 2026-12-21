@@ -69,7 +69,7 @@
             </ControlTemplate>
         </Setter.Value></Setter>
     </Style>
-<Style TargetType="TextBox"><Setter Property="Background" Value="#151517"/><Setter Property="Foreground" Value="White"/><Setter Property="CaretBrush" Value="White"/><Setter Property="BorderBrush" Value="#353538"/><Setter Property="Padding" Value="10"/><Setter Property="Margin" Value="0,6,0,14"/><Setter Property="Height" Value="74"/><Setter Property="AcceptsReturn" Value="True"/><Setter Property="VerticalScrollBarVisibility" Value="Auto"/></Style>
+<Style TargetType="TextBox"><Setter Property="Background" Value="#151517"/><Setter Property="Foreground" Value="White"/><Setter Property="CaretBrush" Value="White"/><Setter Property="BorderBrush" Value="#353538"/><Setter Property="Padding" Value="10"/><Setter Property="Margin" Value="0,6,0,14"/><Setter Property="Height" Value="74"/><Setter Property="AcceptsReturn" Value="True"/><Setter Property="VerticalScrollBarVisibility" Value="Hidden"/></Style>
 <Style TargetType="ProgressBar"><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ProgressBar"><Grid Name="PART_Track" Background="#232326"><Border Name="PART_Indicator" Background="#39E997" HorizontalAlignment="Left" CornerRadius="2"/></Grid></ControlTemplate></Setter.Value></Setter></Style>
 </Window.Resources>
 <Border BorderBrush="#303033" BorderThickness="1" Padding="16,8,16,12">
@@ -80,9 +80,9 @@
         <Button DockPanel.Dock="Right" Name="MaxBtn" Content="□" Padding="12,6" ToolTip="Развернуть или восстановить"/>
         <Button DockPanel.Dock="Right" Name="MinBtn" Content="─" Padding="11,6" ToolTip="Свернуть"/>
         <Image Name="Mark" Width="40" Height="40" Margin="5,0,10,0"/>
-        <TextBlock VerticalAlignment="Center" FontWeight="SemiBold" FontSize="21">RazZapret <Run Foreground="#A1A1AC" FontSize="13">  0.3.2</Run></TextBlock>
+        <TextBlock VerticalAlignment="Center" FontWeight="SemiBold" FontSize="21">RazZapret <Run Foreground="#A1A1AC" FontSize="13">  0.3.3</Run></TextBlock>
     </DockPanel>
-    <ScrollViewer Name="Viewport" PanningMode="VerticalOnly" CanContentScroll="False" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+    <ScrollViewer Name="Viewport" PanningMode="VerticalOnly" CanContentScroll="False" Grid.Row="1" VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled">
     <Grid Name="Body" Margin="4,4,4,6" MaxWidth="1250" VerticalAlignment="Center">
         <Grid Name="Home" Visibility="Collapsed">
             <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="0"/></Grid.ColumnDefinitions>
@@ -150,12 +150,9 @@
     <Border CornerRadius="16" Background="#151518" Padding="12" Margin="0,12,0,4">
       <StackPanel>
         <TextBlock Text="Приложения и игры" FontWeight="SemiBold" FontSize="18" Margin="4,0,0,6"/>
-        <UniformGrid Columns="2">
-          <Button Name="AddApp" Content="＋ EXE или ярлык" Foreground="#52E4A1" ToolTip="Выбери EXE, простой ярлык Windows или URL игры Steam"/>
-          <Button Name="AddPhasmo" Content="＋ Phasmophobia" Foreground="#93CEFF" ToolTip="Добавить запуск через Steam. Для игры нужен установленный Steam."/>
-        </UniformGrid>
+        <Button Name="AddApp" Content="＋ EXE или ярлык" Foreground="#52E4A1" ToolTip="Выбери EXE, простой ярлык Windows или URL игры Steam"/>
         <TextBlock TextWrapping="Wrap" Margin="4,6,4,10" Foreground="#B0B0BD">Ярлык запускает приложение. Правила общие для всех программ и работают только с доменами. Прямые подключения по IP, например в Telegram и играх, могут не измениться.</TextBlock>
-        <ScrollViewer Name="AppsScroll" MaxHeight="210" VerticalScrollBarVisibility="Auto"><StackPanel Name="Apps"/></ScrollViewer>
+        <ScrollViewer Name="AppsScroll" MaxHeight="210" VerticalScrollBarVisibility="Hidden"><StackPanel Name="Apps"/></ScrollViewer>
       </StackPanel>
     </Border>
     <StackPanel Name="NetworkRules">
@@ -177,7 +174,7 @@
     </UniformGrid>
     <TextBlock Name="RuleHelp" Margin="5,4,5,7" Foreground="#ACACBA" FontSize="13" TextWrapping="Wrap">Например, youtube.com. IP и подсети можно добавить в обход.</TextBlock>
     <TextBlock Name="Count" Margin="4,4,0,5" FontWeight="SemiBold" FontSize="16"/>
-    <ScrollViewer MaxHeight="137" VerticalScrollBarVisibility="Auto"><StackPanel Name="CustomRules"/></ScrollViewer>
+    <ScrollViewer MaxHeight="137" VerticalScrollBarVisibility="Hidden"><StackPanel Name="CustomRules"/></ScrollViewer>
     </StackPanel>
     <UniformGrid Columns="2" Margin="0,12,0,0">
         <Button Name="Back" Content="Отмена"/>
