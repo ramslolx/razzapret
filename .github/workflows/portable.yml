@@ -1,0 +1,64 @@
+name: Portable
+on:
+  workflow_call:
+  push:
+    paths: ['.github/workflows/portable.yml', 'portable.py']
+permissions:
+  contents: read
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            platform: Linux-x64
+          - os: macos-15
+            platform: macOS-arm64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: bol-van/zapret
+          ref: 5fa754d03113d290e6ce30dc9d0d08aa9d481612
+          path: upstream
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Compile tpws
+        run: |
+          cd upstream/tpws
+          if [[ "$RUNNER_OS" == "macOS" ]]; then
+            cc -std=gnu99 -Os -Wno-address-of-packed-member -Iepoll-shim/include -Imacos -o tpws *.c epoll-shim/src/*.c -lz -lpthread
+            codesign --force --sign - tpws
+          else
+            make
+          fi
+          cp tpws ../../tpws
+      - name: Verify local SOCKS5 handshake and GUI
+        run: |
+          python portable.py --self-test
+          if [[ "$RUNNER_OS" == "Linux" ]]; then
+            xvfb-run -a python portable.py --test-ui
+          else
+            python portable.py --test-ui
+          fi
+      - name: Package launcher
+        run: |
+          python -m pip install -q pyinstaller
+          python -m PyInstaller --noconfirm --windowed --onedir --name RazZapret --add-binary "tpws:." --add-data "upstream/docs/LICENSE.txt:." portable.py
+          cd dist
+          if [[ "$RUNNER_OS" == "macOS" ]]; then
+            ./RazZapret.app/Contents/MacOS/RazZapret --self-test
+            ditto -c -k --keepParent RazZapret.app RazZapret-macOS-arm64.zip
+          else
+            ./RazZapret/RazZapret --self-test
+            tar czf RazZapret-Linux-x64.tar.gz RazZapret
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.platform }}
+          path: dist/RazZapret-${{ matrix.platform }}.*
+          if-no-files-found: error
