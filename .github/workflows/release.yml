@@ -12,11 +12,13 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - run: ./build.ps1
+      - run: |
+          ./build.ps1
+          Copy-Item ../RazZapret.exe ./RazZapret.exe
       - uses: actions/upload-artifact@v4
         with:
           name: Windows-x64
-          path: ../RazZapret.exe
+          path: RazZapret.exe
           if-no-files-found: error
   release:
     needs: [windows, portable]
