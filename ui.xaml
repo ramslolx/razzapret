@@ -1,0 +1,26 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Title="RazZapret" Width="560" Height="630" WindowStyle="None" AllowsTransparency="True" Background="Transparent" WindowStartupLocation="CenterScreen" ResizeMode="NoResize" FontFamily="Segoe UI" Foreground="White" FontSize="14">
+<Window.Resources>
+<Style TargetType="Button"><Setter Property="Foreground" Value="White"/><Setter Property="Background" Value="#22FFFFFF"/><Setter Property="Margin" Value="3"/><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button"><Border Name="panel" Background="{TemplateBinding Background}" CornerRadius="11" BorderThickness="1" BorderBrush="#50FFFFFF" Padding="13,9"><ContentPresenter HorizontalAlignment="Center"/></Border><ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="panel" Property="Opacity" Value=".72"/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style>
+<Style TargetType="CheckBox"><Setter Property="Foreground" Value="White"/><Setter Property="Margin" Value="5,7"/></Style>
+</Window.Resources>
+<Border CornerRadius="20" Padding="24" BorderThickness="1" BorderBrush="#98FFFFFF">
+<Border.Background><LinearGradientBrush EndPoint="1,1"><GradientStop Color="#112038"/><GradientStop Color="#315C79" Offset=".39"/><GradientStop Color="#312C54" Offset=".77"/><GradientStop Color="#171C32" Offset="1"/></LinearGradientBrush></Border.Background>
+<StackPanel>
+<DockPanel><Button DockPanel.Dock="Right" Name="CloseBtn" Content="✕"/><TextBlock FontWeight="SemiBold" FontSize="26">RazZapret <Run FontSize="13" Foreground="#A7E9FF">v0.1</Run></TextBlock></DockPanel>
+<TextBlock Name="VersionLabel" Foreground="#C3EDFF" Margin="4,0,0,15"/>
+<Border CornerRadius="16" Background="#16FFFFFF" BorderBrush="#48FFFFFF" BorderThickness="1" Padding="15">
+<StackPanel>
+<TextBlock Name="Status" FontSize="20" Margin="3,0,0,10"/>
+<ComboBox Name="Profile" Padding="8"/>
+<UniformGrid Columns="3" Margin="0,9,0,0"><Button Name="StartBtn" Background="#007F86" Content="Запустить"/><Button Name="StopBtn" Content="Остановить"/><Button Name="TestBtn" Content="Сравнить BAT"/></UniformGrid>
+</StackPanel></Border>
+<UniformGrid Columns="2" Margin="0,10"><Button Name="Sites" Content="Сайты и приложения"/><Button Name="Settings" Content="Меню Zapret ↗"/></UniformGrid>
+<CheckBox Name="AutoStart" Content="Запускать Zapret при открытии лаунчера"/>
+<CheckBox Name="AutoUpdate" Content="Автоматически обновлять обе программы"/>
+<CheckBox Name="AutoTest" Content="Сравнивать профили раз в 7 дней при запуске"/>
+<CheckBox Name="AutoClose" Content="Закрывать окно после успешного запуска"/>
+<Button Name="UpdateBtn" Content="Проверить и установить обновления" Margin="3,15,3,7"/>
+<TextBlock Name="Info" TextWrapping="Wrap" Foreground="#D4F5FF" Margin="5" MaxHeight="57"/>
+</StackPanel></Border></Window>
+
+
