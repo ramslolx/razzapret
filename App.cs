@@ -12,7 +12,7 @@ using System.Windows.Controls;
 using System.Windows.Markup;
 using System.Web.Script.Serialization;
 using System.Collections.Generic;
-[assembly: AssemblyVersion("0.1.0.0")]
+[assembly: AssemblyVersion("0.1.1.0")]
 class App {
     static string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"RazZapret");
     static string data = Path.Combine(root,"engine");
@@ -20,6 +20,7 @@ class App {
     static JavaScriptSerializer json = new JavaScriptSerializer();
     public class Options {
         public string profile="general.bat", version="2.0.0";
+        public bool ready=false;
         public bool launch=true, update=false, test=true, close=false;
         public DateTime last=DateTime.UtcNow;
     }
@@ -29,7 +30,7 @@ class App {
     static bool busy;
     static System.Threading.Mutex mutexHandle;
     static T Find<T>(string name) where T:class { return win.FindName(name) as T; }
-    static void Info(string s){ Find<TextBlock>("Info").Text=s; }
+    static void Info(string s){Find<TextBlock>("Detail").Text=s; Find<TextBlock>("Info").Text=s; }
     static void Save(){
         File.WriteAllText(file+".tmp",json.Serialize(opt));
         if(File.Exists(file)) File.Replace(file+".tmp",file,null);
@@ -46,7 +47,7 @@ class App {
     }
     static Process Running(){
         return Process.GetProcessesByName("winws2").FirstOrDefault(p=>
-            String.Equals(p.MainModule.FileName,Path.Combine(data,@"bin\winws2.exe"),StringComparison.OrdinalIgnoreCase));
+            String.Equals(EnginePath(p),Path.Combine(data,@"bin\winws2.exe"),StringComparison.OrdinalIgnoreCase));
     }
     static void Status(){
         Find<TextBlock>("Status").Text=Running()==null?"○  Остановлен":"●  Zapret работает";
@@ -66,13 +67,15 @@ class App {
         if(!Directory.GetFiles(data,"general*.bat").Contains(Path.Combine(data,name)) ||
            name.IndexOfAny("&|<>^%!\"".ToCharArray())>=0) throw new Exception("Проверьте выбранный BAT");
         Stop();
+        if(Outside())throw new Exception("Уже работает другая копия Zapret. Открой «Старые версии и кэш».");
         var psi=new ProcessStartInfo("cmd.exe","/d /c \"\""+name+"\"\""){
             WorkingDirectory=data,UseShellExecute=false,CreateNoWindow=true};
         psi.EnvironmentVariables["NO_UPDATE_CHECK"]="1";
         using(var proc=Process.Start(psi)){
             await Task.Run(()=>proc.WaitForExit(10000));
         }
-        await Task.Delay(1300);
+        await Task.Delay(1500);
+        for(int i=0;i<6 && Running()==null;i++)await Task.Delay(250);
         Status();
         if(Running()==null) throw new Exception("Не удалось запустить "+name+". Откройте диагностику в меню Zapret.");
     }
@@ -87,11 +90,13 @@ class App {
         }catch{return 0;}
     }
     static async Task Compare(){
+        if(Outside())throw new Exception("Закрой другую копию Zapret перед сравнением.");
         string best=opt.profile;
         int score=-1;
         var report=new List<string>();
         try{
             foreach(string name in profile.Items.Cast<string>().OrderByDescending(x=>x==opt.profile)){
+                Find<ProgressBar>("Progress").Value=40+60*report.Count/profile.Items.Count;
                 Info("Проверка "+name+" · "+(report.Count+1)+" / "+profile.Items.Count);
                 try{await Start(name);}catch(Exception e){report.Add(e.Message);continue;}
                 int n=(await Task.WhenAll(Probe("https://discord.com/"),Probe("https://www.youtube.com/"),Probe("https://i.ytimg.com/vi/dQw4w9WgXcQ/default.jpg"))).Sum();
@@ -99,6 +104,7 @@ class App {
                 if(n>score){score=n;best=name;}
             }
             File.WriteAllLines(Path.Combine(root,"results.txt"),report);
+            if(score<0)throw new Exception("Ни один BAT не запустился. Проверь службу и драйвер через меню Zapret → 12.");
             if(score>0) profile.SelectedItem=best;
             opt.last=DateTime.UtcNow;
             Save();
@@ -116,11 +122,11 @@ class App {
     static async Task<bool> Update(bool install,bool launcher){
         string repo=launcher?"ramslolx/razzapret":"Flowseal/zapret-discord-youtube";
         using(var web=new Client()){
-            web.Headers["User-Agent"]="RazZapret/0.1";
+            web.Headers["User-Agent"]="RazZapret/0.1.1";
             string raw=await Task.Run(()=>web.DownloadString("https://api.github.com/repos/"+repo+"/releases/latest"));
             var release=json.Deserialize<Release>(raw);
             string version=release.tag_name.TrimStart('v');
-            if(new Version(version)<=new Version(launcher?"0.1":opt.version)) return false;
+            if(new Version(version)<=new Version(launcher?"0.1.1":opt.version)) return false;
             if(!install)return true;
             var asset=release.assets.Single(a=>launcher?a.name=="RazZapret.exe":a.name.EndsWith(".zip"));
             if(!asset.browser_download_url.StartsWith("https://github.com/"+repo+"/releases/download/",StringComparison.OrdinalIgnoreCase)) throw new Exception("Неизвестный источник");
@@ -157,7 +163,7 @@ class App {
         }
     }
 
-    static async Task Check(bool startup){
+    static async Task Check(bool startup,bool allowLaunch=true){
         bool pending=false;
         var messages=new List<string>();
         foreach(bool launcher in new[]{false,true}){
@@ -172,55 +178,192 @@ class App {
         }
         string msg=messages.Count==0?"Установлены актуальные версии":String.Join("\n",messages);
         Info(msg);
-        if(startup&&opt.launch){
+        if(startup&&opt.launch&&allowLaunch){
             if(opt.test&&(DateTime.UtcNow-opt.last).TotalDays>=7){await Compare();if(messages.Count>0)Info(msg);}
             else if(Running()==null)await Start(opt.profile);
             if(opt.close&&!pending&&messages.Count==0) win.Close();
         }
     }
-    static void Edit(){
-        var dialog=new Window{Title="Правила Zapret",Owner=win,Width=480,Height=510,WindowStartupLocation=WindowStartupLocation.CenterOwner};
-        var stack=new StackPanel{Margin=new Thickness(18)};
-        dialog.Content=stack;
-        var boxes=new List<TextBox>();
-        var paths=new List<string>();
-        foreach(string name in new[]{"list-general-user","list-exclude-user","ipset-exclude-user"}){
-            string path=Path.Combine(data,"lists",name+".txt");
-            paths.Add(path);
-            stack.Children.Add(new TextBlock{Text=new[]{"Дополнительные домены · по одному в строке","Исключить домены","Исключить IP или подсети"}[boxes.Count]});
-            var box=new TextBox{Height=90,AcceptsReturn=true,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Text=File.Exists(path)?File.ReadAllText(path):""};
-            boxes.Add(box);stack.Children.Add(box);
-        }
-        var row=new WrapPanel();
-        stack.Children.Add(row);
-        foreach(string group in new[]{"Discord discord.com discord.gg discordapp.com discordapp.net discord.media","YouTube youtube.com youtu.be googlevideo.com ytimg.com","Steam steampowered.com steamcommunity.com steamstatic.com"}){
+
+    static void Page(string name){
+        foreach(var id in new[]{"Setup","Home","Rules","Picker"})
+            Find<FrameworkElement>(id).Visibility=id==name?Visibility.Visible:Visibility.Collapsed;
+    }
+    static Button Btn(string id){return Find<Button>(id);}
+    static void Editor(){
+        var boxes=new[]{"Domains","Exceptions","Ips"}.Select(Find<TextBox>).ToArray();
+        var paths=new[]{"list-general-user","list-exclude-user","ipset-exclude-user"}
+            .Select(x=>Path.Combine(data,"lists",x+".txt")).ToArray();
+        string[] selected=null;
+        foreach(var group in new[]{"Discord discord.com discord.gg discordapp.com discordapp.net discord.media","YouTube youtube.com youtu.be googlevideo.com ytimg.com","Steam steampowered.com steamcommunity.com steamstatic.com"}){
             var parts=group.Split(' ');
-            foreach(int index in new[]{0,1}){
-                var btn=new Button{Content=(index==0?"+ ":"− ")+parts[0],Padding=new Thickness(5)};
-                int target=index;
-                btn.Click+=delegate{
-                    for(int i=0;i<2;i++){
-                        var lines=boxes[i].Text.Split('\r','\n').Except(parts.Skip(1),StringComparer.OrdinalIgnoreCase);
-                        if(i==target)lines=lines.Concat(parts.Skip(1));
-                        boxes[i].Text=String.Join(Environment.NewLine,lines.Where(x=>x.Length>0));
-                    }
-                };
-                row.Children.Add(btn);
-            }
+            var b=new Button{Content=parts[0]};
+
+            var panel=Find<System.Windows.Controls.Primitives.UniformGrid>("Groups");
+            panel.Children.Add(b);
+            b.Click+=delegate{
+                selected=parts.Skip(1).ToArray();
+                foreach(Button item in panel.Children)item.ClearValue(Control.BackgroundProperty);
+                b.Background=System.Windows.Media.Brushes.DarkSlateGray;
+            };
+            if(selected==null)b.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         }
-        stack.Children.Add(new TextBlock{Text="Наборы доменов дополняют правила BAT. Применение зависит от профиля.",TextWrapping=TextWrapping.Wrap});
-        var save=new Button{Content="Сохранить и применить",Height=34};
-        save.Click+=delegate{dialog.DialogResult=true;};
-        stack.Children.Add(save);
-        if(dialog.ShowDialog()==true)
+        foreach(var id in new[]{"Include","Exclude"}){
+            Btn(id).Click+=delegate{
+                for(int i=0;i<2;i++){
+                    var lines=boxes[i].Text.Split('\r','\n').Select(x=>x.Trim()).Except(selected,StringComparer.OrdinalIgnoreCase);
+                    if(i==(id=="Include"?0:1))lines=lines.Concat(selected);
+                    boxes[i].Text=String.Join(Environment.NewLine,lines.Where(x=>x.Length>0));
+                }
+            };
+        }
+        Btn("Sites").Click+=delegate{Run(async delegate{
+            for(int i=0;i<3;i++)boxes[i].Text=File.Exists(paths[i])?File.ReadAllText(paths[i]):"";
+            Page("Rules");await Task.Yield();
+        });};
+        Btn("Back").Click+=delegate{Page("Home");};
+        Btn("Apply").Click+=delegate{Run(async delegate{
+            Page("Home");
             for(int i=0;i<3;i++)File.WriteAllText(paths[i],boxes[i].Text);
+            if(Running()!=null)await Start(opt.profile);
+            Info("Правила сохранены.");
+        });};
+        Btn("CancelPick").Click+=delegate{Page("Home");};
+        Btn("Choose").Click+=delegate{
+            var list=Find<StackPanel>("Choices");
+            list.Children.Clear();
+            foreach(string name in profile.Items){
+                var b=new Button{Content=name};
+                b.Click+=delegate{profile.SelectedItem=name;Page("Home");};
+                list.Children.Add(b);
+            }
+            Page("Picker");
+        };
+    }
+    static TaskCompletionSource<bool> answer;
+    static async Task<bool> Ask(string title,string detail,string action){
+        Find<TextBlock>("TitleText").Text=title;
+        Find<TextBlock>("Detail").Text=detail;
+        Btn("Yes").Content=action;
+        answer=new TaskCompletionSource<bool>();
+        Find<FrameworkElement>("Answers").Visibility=Visibility.Visible;
+        bool result=await answer.Task;
+        answer=null;
+        Find<FrameworkElement>("Answers").Visibility=Visibility.Collapsed;
+        return result;
+    }
+    static bool Plain(string path){
+        for(var d=new DirectoryInfo(path);d!=null;d=d.Parent)
+            if(!d.Exists||(d.Attributes&FileAttributes.ReparsePoint)!=0)return false;
+        return true;
+    }
+    static bool Old(string path){
+        return Plain(path)&&!path.StartsWith(root,StringComparison.OrdinalIgnoreCase)
+            &&File.Exists(Path.Combine(path,"service.bat"))&&File.Exists(Path.Combine(path,"general.bat"))
+            &&new[]{"winws","winws2"}.Any(n=>File.Exists(Path.Combine(path,"bin",n+".exe")));
+    }
+    static IEnumerable<Process> Engines(){
+        return Process.GetProcessesByName("winws").Concat(Process.GetProcessesByName("winws2"));
+    }
+    static string EnginePath(Process p){
+        try{return p.MainModule.FileName;}catch{return "";}
+    }
+    static string ServiceFolder(){
+        string cmd=Microsoft.Win32.Registry.GetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\zapret","ImagePath","") as string;
+        if(String.IsNullOrEmpty(cmd))return null;
+        string exe=cmd.StartsWith("\"")?cmd.Split('"')[1]:cmd.Split(' ')[0];
+        if(!Path.IsPathRooted(exe)||!System.Text.RegularExpressions.Regex.IsMatch(exe,@"\\bin\\winws2?\.exe$",System.Text.RegularExpressions.RegexOptions.IgnoreCase))return null;
+        return Path.GetDirectoryName(Path.GetDirectoryName(exe));
+    }
+    static async Task RemoveService(){
+        foreach(var action in new[]{"stop","delete"}){
+            using(var p=Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,"sc.exe"),action+" zapret"){UseShellExecute=false,CreateNoWindow=true})){
+                await Task.Run(()=>p.WaitForExit());
+                if(p.ExitCode!=0&&p.ExitCode!=1062)throw new IOException("Служба zapret: ошибка "+p.ExitCode+". Папка сохранена.");
+            }
+            await Task.Delay(750);
+        }
+    }
+    static IEnumerable<string> Scan(){
+        var user=Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        var folders=new List<string>();
+        if(ServiceFolder()!=null)folders.Add(ServiceFolder());
+        foreach(var parent in new[]{user,Path.Combine(user,"Downloads"),Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),Path.GetPathRoot(user)}){
+            try{folders.AddRange(Directory.GetDirectories(parent,"*zapret*"));}catch(UnauthorizedAccessException){}catch(IOException){}
+        }
+        foreach(var p in Engines()){
+            string exe=EnginePath(p);
+            if(exe.Length>0)folders.Add(Path.GetDirectoryName(Path.GetDirectoryName(exe)));
+        }
+        return folders.Distinct(StringComparer.OrdinalIgnoreCase).Where(Old).ToArray();
+    }
+    static void Recycle(string dir){
+        Microsoft.VisualBasic.FileIO.FileSystem.DeleteDirectory(dir,
+            Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs,
+            Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin,
+            Microsoft.VisualBasic.FileIO.UICancelOption.ThrowException);
+    }
+    static async Task Setup(bool first){
+        Page("Setup");
+        Find<TextBlock>("TitleText").Text="Ищем Zapret на компьютере";
+        Find<TextBlock>("Detail").Text="Проверяем запущенные процессы и папки установки";
+        var bar=Find<ProgressBar>("Progress");
+        bar.Value=5;
+        try{
+            await Task.Delay(1100);
+            var folders=await Task.Run(()=>Scan());
+            bar.Value=20;
+            foreach(string dir in folders){
+                bool service=String.Equals(ServiceFolder(),dir,StringComparison.OrdinalIgnoreCase);
+                if(!await Ask("Найдена другая копия Zapret",dir+(service?"\nТакже будет удалена служба zapret.":"")+"\n\nОстановить её и переместить всю папку вместе с настройками в корзину?","В корзину"))continue;
+                if(!Old(dir))continue;
+                if(service&&String.Equals(ServiceFolder(),dir,StringComparison.OrdinalIgnoreCase))await RemoveService();
+                foreach(var p in Engines()){
+                    if(new[]{"winws.exe","winws2.exe"}.Any(n=>String.Equals(EnginePath(p),Path.Combine(dir,"bin",n),StringComparison.OrdinalIgnoreCase))){
+                        p.Kill();p.WaitForExit();
+                    }
+                }
+                Recycle(dir);
+            }
+            bar.Value=35;
+            string roaming=Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+            var cache=(from app in new[]{"discord","discordcanary","discordptb"}
+                       from sub in new[]{"Cache","Code Cache","GPUCache"}
+                       let dir=Path.Combine(roaming,app,sub)
+                       where Plain(dir) select dir).ToArray();
+            string summary=folders.Any()?"Проверка старых папок завершена.":"Других папок Zapret не найдено.";
+            if(cache.Length>0){
+                if(await Ask("Очистить кэш Discord?",summary+"\n\nЗакрой Discord. В корзину отправятся только найденные папки Cache, Code Cache и GPUCache ("+cache.Length+").","Очистить")){
+                    foreach(string dir in cache)if(Plain(dir))Recycle(dir);
+                }
+            }else{
+                Find<TextBlock>("Detail").Text=summary+"\nКэш Discord не найден.";
+                await Task.Delay(1200);
+            }
+            if(first){
+                if(Outside()){
+                    Find<TextBlock>("TitleText").Text="Другая копия уже работает";
+                    Find<TextBlock>("Detail").Text="Закрой запущенный Zapret для проверки BAT. Затем открой «Старые версии и кэш».";
+                    await Task.Delay(2600);
+                    throw new Exception(Find<TextBlock>("Detail").Text);
+                }
+                Find<TextBlock>("TitleText").Text="Подбираем профиль";
+                await Compare();
+                if(!opt.launch)Stop();
+                opt.ready=true;Save();
+            }
+            bar.Value=100;
+        }finally{Page("Home");}
+    }
+    static bool Outside(){
+        return Engines().Any(p=>!String.Equals(EnginePath(p),Path.Combine(data,@"bin\winws2.exe"),StringComparison.OrdinalIgnoreCase));
     }
     static async void Run(Func<Task> action){
         if(busy)return;
-        busy=true;win.IsEnabled=false;
+        busy=true;Find<FrameworkElement>("Home").IsEnabled=false;
         try{await action();}
         catch(Exception ex){Info(ex.Message);}
-        finally{busy=false;win.IsEnabled=true;}
+        finally{busy=false;Find<FrameworkElement>("Home").IsEnabled=true;}
     }
     static void Toggle(string name,bool value,Action<bool> set){
         var box=Find<CheckBox>(name);box.IsChecked=value;
@@ -241,25 +384,40 @@ class App {
                 if(File.Exists(file))opt=json.Deserialize<Options>(File.ReadAllText(file));
                 if(!Directory.Exists(data))Directory.Move(Extract(Resource("zap")),data);
                 profile=Find<ComboBox>("Profile");
-                profile.SelectionChanged+=delegate{if(profile.SelectedItem!=null){opt.profile=(string)profile.SelectedItem;Save();}};
+                profile.SelectionChanged+=delegate{if(profile.SelectedItem!=null){opt.profile=(string)profile.SelectedItem;Btn("Choose").Content=opt.profile+"   ▾";Save();}};
                 Profiles();Status();
                 Toggle("AutoStart",opt.launch,x=>opt.launch=x);
                 Toggle("AutoUpdate",opt.update,x=>opt.update=x);
                 Toggle("AutoTest",opt.test,x=>opt.test=x);
                 Toggle("AutoClose",opt.close,x=>opt.close=x);
                 win.MouseLeftButtonDown+=delegate{win.DragMove();};
-                win.Closing+=(s,e)=>{e.Cancel=busy&&Running()==null;};
+                win.Closing+=(s,e)=>{e.Cancel=busy&&answer==null&&Find<FrameworkElement>("Setup").Visibility==Visibility.Visible;};
                 Find<Button>("CloseBtn").Click+=delegate{win.Close();};
                 Find<Button>("StartBtn").Click+=delegate{Run(()=>Start(opt.profile));};
                 Find<Button>("StopBtn").Click+=delegate{Stop();};
                 Find<Button>("TestBtn").Click+=delegate{Run(Compare);};
                 Find<Button>("UpdateBtn").Click+=delegate{Run(()=>Check(false));};
-                Find<Button>("Sites").Click+=delegate{Run(async delegate{Edit();if(Running()!=null)await Start(opt.profile);});};
+                Editor();
+                Btn("Yes").Click+=delegate{answer.TrySetResult(true);};
+                Btn("No").Click+=delegate{answer.TrySetResult(false);};
+                Btn("Clean").Click+=delegate{Run(()=>Setup(!opt.ready));};
                 Find<Button>("Settings").Click+=delegate{Run(async delegate{
                     var p=Process.Start(new ProcessStartInfo("cmd.exe","/d /c service.bat"){WorkingDirectory=data});
                     await Task.Run(()=>p.WaitForExit());Status();
                 });};
-                win.ContentRendered+=delegate{Run(()=>Check(true));};
+                win.ContentRendered+=delegate{Run(async delegate{
+                    if(!opt.ready){
+                        string error=null;
+                        try{await Setup(true);}catch(Exception e){error=e.Message;}
+                        if(error!=null){
+                            await Check(true,false);
+                            Info(error);
+                            return;
+                        }
+                    }
+                    Page("Home");
+                    await Check(true);
+                });};
                 new Application().Run(win);
             }catch(Exception ex){
                 if(args.Contains("--check"))throw;
