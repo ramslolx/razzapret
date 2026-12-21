@@ -70,7 +70,5 @@ try {
     foreach ($frame in $frames) { $icon.Write([byte[]]$frame.Data) }
 } finally { $icon.Dispose() }
 $fx="$env:windir\Microsoft.NET\Framework64\v4.0.30319"
-& "$fx\csc.exe" /nologo /target:winexe /platform:x64 /win32icon:../rz.ico /resource:../rz.ico,logo /r:System.ServiceProcess.dll /win32manifest:app.manifest /resource:../zap.zip,zap /resource:ui.xaml,ui /resource:Flowseal-LICENSE.txt,license /r:Microsoft.VisualBasic.dll,System.IO.Compression.FileSystem.dll,System.IO.Compression.dll,System.Web.Extensions.dll /r:"$fx\WPF\PresentationFramework.dll" /r:"$fx\WPF\PresentationCore.dll" /r:"$fx\WPF\WindowsBase.dll" /r:System.Xaml.dll /out:../RazZapret.exe App.cs
+& "$fx\csc.exe" /codepage:65001 /r:Microsoft.CSharp.dll /nologo /target:winexe /platform:x64 /win32icon:../rz.ico /resource:../rz.ico,logo /r:System.ServiceProcess.dll /win32manifest:app.manifest /resource:../zap.zip,zap /resource:ui.xaml,ui /resource:Flowseal-LICENSE.txt,license /r:Microsoft.VisualBasic.dll,System.IO.Compression.FileSystem.dll,System.IO.Compression.dll,System.Web.Extensions.dll /r:"$fx\WPF\PresentationFramework.dll" /r:"$fx\WPF\PresentationCore.dll" /r:"$fx\WPF\WindowsBase.dll" /r:System.Xaml.dll /out:../RazZapret.exe App.cs
 if ($LASTEXITCODE) {throw 'Build failed'}
-
-

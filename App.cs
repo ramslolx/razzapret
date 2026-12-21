@@ -14,7 +14,7 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Web.Script.Serialization;
 using System.Collections.Generic;
-[assembly: AssemblyVersion("0.1.4.0")]
+[assembly: AssemblyVersion("0.2.0.0")]
 class App {
     static string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"RazZapret");
     static string data = Path.Combine(root,"engine");
@@ -22,6 +22,7 @@ class App {
     static JavaScriptSerializer json = new JavaScriptSerializer();
     public class Options {
         public string profile="general.bat", version="2.0.0";
+        public bool githubInitialized=false;
         public bool ready=false, shortcutAsked=false;
         public bool launch=true, update=false, test=true, close=false;
         public DateTime last=DateTime.UtcNow;
@@ -51,12 +52,16 @@ class App {
         return Process.GetProcessesByName("winws2").FirstOrDefault(p=>
             String.Equals(EnginePath(p),Path.Combine(data,@"bin\winws2.exe"),StringComparison.OrdinalIgnoreCase));
     }
+    static int lastScore;
+    static bool comparing;
     static void Status(){
         bool active=Running()!=null;
-        Find<TextBlock>("Status").Text=active?"Zapret работает":"Остановлен";
-        var color=active?Color.FromRgb(57,233,151):Color.FromRgb(255,67,86);
-        foreach(var id in new[]{"Light","Halo"})
-            Find<System.Windows.Shapes.Ellipse>(id).Fill=new SolidColorBrush(color);
+        Find<TextBlock>("Status").Text=comparing?"Проверка BAT":active?"Zapret работает":"Остановлен";
+        var color=comparing?Color.FromRgb(255,201,60):active?Color.FromRgb(57,233,151):Color.FromRgb(255,67,86);
+        Find<System.Windows.Shapes.Ellipse>("Light").Fill=new SolidColorBrush(color);
+        Find<System.Windows.Shapes.Ellipse>("Halo").Fill=new RadialGradientBrush(color,Color.FromArgb(0,color.R,color.G,color.B));
+        foreach(var id in new[]{"Orbit","Orbit2","FrontOrbit","FrontOrbit2"})
+            Find<System.Windows.Shapes.Ellipse>(id).Stroke=new SolidColorBrush(color);
         Find<TextBlock>("VersionLabel").Text="Zapret  "+opt.version;
     }
     static void Stop(){
@@ -75,6 +80,7 @@ class App {
             @"(?im)^[ \t]*start[ \t]+""[^""\r\n]*""[ \t]+/min[ \t]+(?=""%BIN%winws2?\.exe"")");
         if(launch.Matches(source).Count!=1)
             throw new InvalidDataException("Неизвестный формат запуска BAT. Проверь обновления RazZapret.");
+        source=System.Text.RegularExpressions.Regex.Replace(source,@"(?im)^[ \t]*call service\.bat check_updates[ \t]*\r?$","");
         return launch.Replace(source,"start \"\" /b ");
     }
     static async Task RunProfile(string script){
@@ -107,6 +113,7 @@ class App {
         for(int i=0;i<6 && Running()==null;i++)await Task.Delay(250);
         Status();
         if(Running()==null) throw new Exception("Не удалось запустить "+name+". Откройте диагностику в меню Zapret.");
+        refresh=false;
     }
     static async Task<int> Probe(string url){
         try{
@@ -120,6 +127,11 @@ class App {
     }
     static async Task Compare(){
         if(Outside())throw new Exception("Закрой другую копию Zapret перед сравнением.");
+        comparing=true;
+        try{Status();await CompareCore();}
+        finally{comparing=false;Status();}
+    }
+    static async Task CompareCore(){
         string best=opt.profile;
         int score=-1;
         var report=new List<string>();
@@ -128,16 +140,17 @@ class App {
                 Progress(45+50.0*report.Count/profile.Items.Count);
                 Info("Проверка "+name+" · "+(report.Count+1)+" / "+profile.Items.Count);
                 try{await Start(name);}catch(Exception e){report.Add(e.Message);continue;}
-                int n=(await Task.WhenAll(Probe("https://discord.com/"),Probe("https://www.youtube.com/"),Probe("https://i.ytimg.com/vi/dQw4w9WgXcQ/default.jpg"))).Sum();
-                report.Add(name+"  "+n+"/3");
+                int n=(await Task.WhenAll(Probe("https://github.com/"),Probe("https://discord.com/"),Probe("https://www.youtube.com/"),Probe("https://i.ytimg.com/vi/dQw4w9WgXcQ/default.jpg"))).Sum();
+                report.Add(name+"  "+n+"/4");
                 if(n>score){score=n;best=name;}
             }
             File.WriteAllLines(Path.Combine(root,"results.txt"),report);
             if(score<0)throw new Exception("Ни один BAT не запустился. Проверь службу и драйвер через меню Zapret → 12.");
+            lastScore=score;
             if(score>0) profile.SelectedItem=best;
             opt.last=DateTime.UtcNow;
             Save();
-            Info(score>0?best+" · "+score+"/3 HTTPS. Результаты в "+root:"Нет успешных ответов. Сохранён прежний профиль.");
+            Info(score>0?best+" · "+score+"/4 HTTPS. Результаты в "+root:"Нет успешных ответов. Сохранён прежний профиль.");
         }finally{Stop();}
         await Start(opt.profile);
     }
@@ -152,7 +165,7 @@ class App {
     }
     class Client:WebClient {
         protected override WebRequest GetWebRequest(Uri uri){
-            var req=base.GetWebRequest(uri);req.Timeout=20000;return req;
+            var req=base.GetWebRequest(uri);req.Timeout=uri.Host=="api.github.com"?8000:20000;return req;
         }
     }
     static void Migrate(string current,string next){
@@ -214,11 +227,22 @@ class App {
     static async Task<bool> Update(bool install,bool launcher){
         string repo=launcher?"ramslolx/razzapret":"Flowseal/zapret-discord-youtube";
         using(var web=new Client()){
-            web.Headers["User-Agent"]="RazZapret/0.1.4";
-            string raw=await Task.Run(()=>web.DownloadString("https://api.github.com/repos/"+repo+"/releases/latest"));
+            web.Headers["User-Agent"]="RazZapret/0.2.0";
+            string url="https://api.github.com/repos/"+repo+"/releases/latest";
+            string raw=null;
+            try{raw=await Task.Run(()=>web.DownloadString(url));}
+            catch(WebException e){
+                if(e.Response!=null)throw;
+            }
+            if(raw==null){
+                Info("Ждём сеть и повторяем запрос к GitHub…");
+                await Task.Delay(2500);
+                web.Headers["User-Agent"]="RazZapret/0.2.0";
+                raw=await Task.Run(()=>web.DownloadString(url));
+            }
             var release=json.Deserialize<Release>(raw);
             string version=release.tag_name.TrimStart('v');
-            if(new Version(version)<=new Version(launcher?"0.1.4":opt.version)) return false;
+            if(new Version(version)<=new Version(launcher?"0.2.0":opt.version)) return false;
             if(!install)return true;
             Btn("UpdateBtn").Content="Обновляем…";
             var asset=release.assets.Single(a=>launcher?a.name=="RazZapret.exe":a.name.EndsWith(".zip"));
@@ -245,11 +269,20 @@ class App {
         }
     }
 
+    static bool login,refresh;
     static async Task Check(bool startup,bool allowLaunch=true){
+        var messages=new List<string>();
+        bool launch=startup&&(opt.launch||login)&&allowLaunch;
+        if(launch||(refresh&&Running()!=null)){
+            if(Running()==null||refresh){
+                Info("Запускаем "+opt.profile+"…");
+                try{await Start(opt.profile);}
+                catch(Exception e){launch=false;messages.Add(e.Message);}
+            }
+        }
         bool install=startup?opt.update:updateAvailable;
         Btn("UpdateBtn").Content="Проверяем…";
         bool pending=false;
-        var messages=new List<string>();
         foreach(bool launcher in new[]{false,true}){
             string title=launcher?"RazZapret":"Zapret";
             Info("Проверяем "+title+"…");
@@ -257,14 +290,14 @@ class App {
                 if(await Update(install,launcher)){pending=true;messages.Add(title+" — доступно обновление");}
             }catch(WebException e){
                 var r=e.Response as HttpWebResponse;
-                if(!launcher||r==null||r.StatusCode!=HttpStatusCode.NotFound)messages.Add(title+" — нет связи с GitHub");
+                messages.Add(title+(r==null?" — нет связи с GitHub. Проверь профиль и правила сайтов.":" — GitHub HTTP "+(int)r.StatusCode));
             }catch(Exception e){messages.Add(title+" — "+e.Message);}
         }
         updateAvailable=pending;
         Btn("UpdateBtn").Content=pending?"Установить обновления":"Проверить обновления";
         string msg=messages.Count==0?"Установлены актуальные версии":String.Join("\n",messages);
         Info(msg);
-        if(startup&&opt.launch&&allowLaunch){
+        if(launch){
             if(opt.test&&(DateTime.UtcNow-opt.last).TotalDays>=7){await Compare();if(messages.Count>0)Info(msg);}
             else if(Running()==null)await Start(opt.profile);
             if(!pending&&messages.Count==0)ScheduleClose();
@@ -352,7 +385,27 @@ class App {
         scale.BeginAnimation(ScaleTransform.ScaleYProperty,expand);
         ripple.BeginAnimation(UIElement.OpacityProperty,new DoubleAnimation(.65,0,TimeSpan.FromSeconds(2.7)){
             RepeatBehavior=RepeatBehavior.Forever});
-        Pulse(Find<FrameworkElement>("Halo"),.62,1);
+        var drift=new TranslateTransform();
+        Find<Grid>("Planet").RenderTransform=drift;
+        drift.BeginAnimation(TranslateTransform.YProperty,new DoubleAnimation(-4,4,TimeSpan.FromSeconds(2.2)){
+            AutoReverse=true,RepeatBehavior=RepeatBehavior.Forever,EasingFunction=new SineEase{EasingMode=EasingMode.EaseInOut}});
+        Pulse(Find<Grid>("Sphere"),.94,1.04);
+        Pulse(Find<FrameworkElement>("Halo"),.80,1);
+        var tilt=new RotateTransform(-22);
+        foreach(var layer in new[]{"Band","FrontBand"})Find<Grid>(layer).RenderTransform=tilt;
+        tilt.BeginAnimation(RotateTransform.AngleProperty,new DoubleAnimation(-29,-12,TimeSpan.FromSeconds(3.6)){
+            AutoReverse=true,RepeatBehavior=RepeatBehavior.Forever,EasingFunction=new SineEase{EasingMode=EasingMode.EaseInOut}});
+        foreach(var id in new[]{"Orbit","Orbit2","FrontOrbit","FrontOrbit2"}){
+            var ring=Find<System.Windows.Shapes.Ellipse>(id);
+            bool inner=id.EndsWith("2");
+            ring.BeginAnimation(System.Windows.Shapes.Shape.StrokeDashOffsetProperty,
+                new DoubleAnimation(0,inner?60:-52,TimeSpan.FromSeconds(inner?2.1:1.55)){RepeatBehavior=RepeatBehavior.Forever});
+        }
+        foreach(var id in new[]{"AutoStart","WindowsStart","AutoUpdate","AutoTest","AutoClose"}){
+            var box=Find<CheckBox>(id);
+            box.ToolTip=new ToolTip{Content=new TextBlock{Text=(string)box.ToolTip,MaxWidth=315,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(6)}};
+            ToolTipService.SetShowDuration(box,30000);
+        }
     }
     static Button Btn(string id){return Find<Button>(id);}
     static readonly string[] ruleFiles={"list-general-user.txt","list-exclude-user.txt","ipset-exclude-user.txt"};
@@ -360,12 +413,26 @@ class App {
     static readonly string[][] sets={
         new[]{"Discord","discord.com","discord.gg","discordapp.com","discordapp.net","discord.media"},
         new[]{"YouTube","youtube.com","youtu.be","googlevideo.com","ytimg.com"},
+        new[]{"GitHub","github.com","api.github.com","githubusercontent.com","release-assets.githubusercontent.com","objects.githubusercontent.com","githubassets.com"},
         new[]{"Steam","steampowered.com","steamcommunity.com","steamstatic.com"}
     };
     static readonly string[] modes={"Авто","Через Zapret","В обход"};
     static readonly List<string>[] rules=ruleFiles.Select(x=>new List<string>()).ToArray();
     static readonly List<string>[] notes=ruleFiles.Select(x=>new List<string>()).ToArray();
     static string RulePath(int index){return Path.Combine(data,"lists",ruleFiles[index]);}
+    static bool InitGitHub(){
+        if(opt.githubInitialized)return false;
+        LoadRules();
+        var hosts=sets.Single(group=>group[0]=="GitHub").Skip(1);
+        bool changed=false;
+        foreach(var host in hosts){
+            if(rules[1].Any(x=>host.Equals(x,StringComparison.OrdinalIgnoreCase)||host.EndsWith("."+x,StringComparison.OrdinalIgnoreCase)))continue;
+            if(!rules[0].Contains(host,StringComparer.OrdinalIgnoreCase)){rules[0].Add(host);changed=true;}
+        }
+        if(changed)SaveRules();
+        opt.githubInitialized=true;Save();
+        return changed;
+    }
     static void LoadRules(){
         for(int i=0;i<rules.Length;i++){
             rules[i].Clear();
@@ -755,12 +822,12 @@ class App {
     }
     static async Task ClearCache(string[] cache,string summary){
         if(cache.Length==0){
-            Info(summary+"\nКэш Discord не найден.");
+            Result(true,"Кэш Discord отсутствует");Info(summary+"\nКэш Discord не найден.");
             await Task.Delay(1500);
             return;
         }
         if(!await Ask("Очистить кэш Discord?",summary+
-            "\nЗакрой Discord через значок в трее. Переместим в корзину только Cache, Code Cache и GPUCache. Найдено папок: "+cache.Length+".","Очистить"))return;
+            "\nЗакрой Discord через значок в трее. Переместим в корзину только Cache, Code Cache и GPUCache. Найдено папок: "+cache.Length+".","Очистить")){Result(null,"Очистка кэша пропущена");return;}
         var pending=cache.ToList();
         do{
             Find<TextBlock>("TitleText").Text="Очищаем кэш Discord";
@@ -769,10 +836,11 @@ class App {
                 await Task.Delay(140);
                 if(RecycleCache(dir))pending.Remove(dir);
             }
-            if(pending.Count==0){Info("Кэш Discord очищен.");await Task.Delay(900);return;}
+            if(pending.Count==0){Result(true,"Кэш Discord очищен");Info("Кэш Discord очищен.");await Task.Delay(900);return;}
         }while(await Ask("Кэш пока занят",
             "Закрой Discord полностью через значок в трее и нажми «Повторить». Можно пропустить и продолжить настройку.\n"+
             String.Join(", ",pending.Select(p=>Path.GetFileName(Path.GetDirectoryName(p))+" / "+Path.GetFileName(p))),"Повторить"));
+        Result(false,"Не удалось очистить папок — "+pending.Count);
         Info("Пропущено папок кэша: "+pending.Count+".");
     }
     static string MakeShortcut(string desktop,string exe){
@@ -837,15 +905,92 @@ class App {
             win.Close();
             return;
         }
-        Btn("Stay").Content="Окно закроется через "+remaining+" с   ·   Оставить открытым";
+        Btn("Stay").Content="Zapret останется в фоне · закрытие окна через "+remaining+" с · Отменить";
     }
     static void ScheduleClose(){
         if(keepOpen||!opt.close)return;
         remaining=8;
-        Btn("Stay").Content="Окно закроется через 8 с   ·   Оставить открытым";
+        Btn("Stay").Content="Zapret останется в фоне · закрытие окна через 8 с · Отменить";
         Btn("Stay").Visibility=Visibility.Visible;
         closeTimer.Start();
     }
+    // Only the explicit Windows switch registers a task. Never execute a Downloads path at logon.
+    static string UserSid {get{return System.Security.Principal.WindowsIdentity.GetCurrent().User.Value;}}
+    static string TaskName {get{return "RazZapret-"+UserSid;}}
+    static string Installed {get{return Path.Combine(root,"RazZapret.exe");}}
+    static dynamic Scheduler(){
+        dynamic service=Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service"));
+        service.Connect();
+        return service;
+    }
+    static void SyncInstalled(){
+        string exe=Assembly.GetExecutingAssembly().Location;
+        if(String.Equals(exe,Installed,StringComparison.OrdinalIgnoreCase))return;
+        if(!Plain(root))throw new IOException("Проверь папку установки RazZapret.");
+        if(File.Exists(Installed)){
+            var ver=FileVersionInfo.GetVersionInfo(Installed);
+            if(new Version(ver.FileVersion)>Assembly.GetExecutingAssembly().GetName().Version)
+                throw new IOException("В Program Files уже есть более новая версия RazZapret.");
+            if(File.ReadAllBytes(exe).SequenceEqual(File.ReadAllBytes(Installed)))return;
+        }
+        string temp=Installed+"."+Guid.NewGuid()+".tmp";
+        File.Copy(exe,temp);
+        if(File.Exists(Installed))File.Replace(temp,Installed,null);
+        else File.Move(temp,Installed);
+    }
+    static bool Registered(){
+        dynamic folder=Scheduler().GetFolder("\\");
+        try{
+            dynamic task=folder.GetTask(TaskName);
+            return task.Enabled && task.Definition.Actions[1].Path==Installed && task.Definition.Actions[1].Arguments=="--login";
+        }catch(System.Runtime.InteropServices.COMException ex){
+            if(ex.ErrorCode==unchecked((int)0x80070002))return false;
+            throw;
+        }catch(FileNotFoundException){return false;}
+    }
+    static void Register(bool enable){
+        dynamic service=Scheduler();
+        dynamic folder=service.GetFolder("\\");
+        if(!enable){folder.DeleteTask(TaskName,0);return;}
+        SyncInstalled();
+        dynamic def=service.NewTask(0);
+        def.RegistrationInfo.Description="RazZapret — включить выбранный профиль при входе в Windows";
+        def.Principal.UserId=UserSid;
+        def.Principal.LogonType=3;
+        def.Principal.RunLevel=1;
+        def.Settings.DisallowStartIfOnBatteries=false;
+        def.Settings.StopIfGoingOnBatteries=false;
+        def.Settings.ExecutionTimeLimit="PT0S";
+        def.Settings.StartWhenAvailable=true;
+        dynamic trigger=def.Triggers.Create(9);
+        trigger.UserId=UserSid;
+        trigger.Delay="PT5S";
+        dynamic action=def.Actions.Create(0);
+        action.Path=Installed;
+        action.WorkingDirectory=root;
+        action.Arguments="--login";
+        folder.RegisterTaskDefinition(TaskName,def,6,UserSid,null,3,null);
+    }
+    static void LoginControl(){
+        var box=Find<CheckBox>("WindowsStart");
+        try{
+            box.IsChecked=Registered();
+            if(box.IsChecked==true)SyncInstalled();
+        }catch(Exception e){box.IsChecked=null;loginWarning=e.Message;}
+        box.Click+=delegate{
+            bool enable=box.IsChecked==true;
+            try{
+                Register(enable);
+                box.IsChecked=Registered();
+                if(box.IsChecked!=enable)throw new IOException("Планировщик не подтвердил изменение.");
+                Info(enable?"Zapret включится через 5 секунд после входа в Windows.":"Запуск с Windows выключен.");
+            }catch(Exception e){
+                try{box.IsChecked=Registered();}catch{box.IsChecked=null;}
+                Info("Планировщик Windows — "+e.Message);
+            }
+        };
+    }
+    static string loginWarning;
     static void StartupControls(){
         closeTimer.Tick+=CloseTick;
         Btn("Stay").Click+=delegate{Stay();};
@@ -857,11 +1002,28 @@ class App {
             catch(Exception e){Info(e.Message);}
         };
     }
+    static void Result(bool? ok,string title){
+        var line=new TextBlock{Text=(ok==true?"✓  ":ok==false?"✕  ":"–  ")+title,
+            Foreground=Paint(ok==true?"#50E5A4":ok==false?"#FF7483":"#C0C0CE"),
+            Margin=new Thickness(0,2,0,2),TextWrapping=TextWrapping.Wrap};
+        Find<StackPanel>("Results").Children.Add(line);
+    }
     static async Task Setup(bool first){
+        Exception failure=null;
+        try{await SetupCore(first);}catch(Exception ex){failure=ex;}
+        if(failure!=null){
+            Result(false,failure.Message);
+            await Task.Delay(2200);
+        }
+        Page("Home");
+        if(failure!=null)throw failure;
+    }
+    static async Task SetupCore(bool first){
+        Find<StackPanel>("Results").Children.Clear();
         Page("Setup");
         Progress(2);
         if(!first)Find<FrameworkElement>("Prompt").Opacity=0;
-        try{
+        {
             if(first){
                 Reveal(Find<FrameworkElement>("Prompt"),1250,24);
                 Find<TextBlock>("Step").Text="ПЕРВЫЙ ЗАПУСК";
@@ -876,6 +1038,10 @@ class App {
             await Task.Delay(1200);
             Progress(23);
             foreach(string dir in folders)await CleanFolder(dir);
+            int left=folders.Count(Directory.Exists);
+            Result(left==0,left==0?"Других установок не найдено":"Осталось папок Zapret — "+left);
+            bool outside=Outside();
+            Result(!outside,outside?"Запущена другая копия":"Других запущенных копий нет");
             Progress(35);
             Find<TextBlock>("Step").Text=first?"02   /   03     •     ОЧИСТКА":"02   /   02     •     ОЧИСТКА";
             string roaming=Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
@@ -893,18 +1059,19 @@ class App {
                     await Task.Delay(2600);
                     throw new Exception(Find<TextBlock>("Detail").Text);
                 }
-                await Prompt("03   /   03     •     ПОДКЛЮЧЕНИЕ","Подбираем профиль","Проверяем доступ к Discord и YouTube. Это может занять несколько минут.");
+                await Prompt("03   /   03     •     ПОДКЛЮЧЕНИЕ","Подбираем профиль","Проверяем доступ к GitHub, Discord и YouTube. Это может занять несколько минут.");
                 await Task.Delay(1700);
                 await Compare();
-                if(!opt.launch)Stop();
+                Result(lastScore>0,lastScore>0?"BAT проверен · "+opt.profile:"Нет ответов · оставлен прежний BAT");
+                if(!opt.launch&&!login)Stop();
                 opt.ready=true;Save();
             }
             Progress(100);
-            await Prompt("ГОТОВО",first?"Профиль выбран":"Проверка завершена",first?opt.profile:Find<TextBlock>("Info").Text);
+            await Prompt("ГОТОВО",first&&lastScore>0?"Профиль выбран":"Проверка завершена",first?opt.profile:Find<TextBlock>("Info").Text);
             await Task.Delay(1750);
             Find<FrameworkElement>("Setup").BeginAnimation(UIElement.OpacityProperty,new DoubleAnimation(1,0,TimeSpan.FromMilliseconds(430)));
             await Task.Delay(450);
-        }finally{Page("Home");}
+        }
     }
     static bool Outside(){
         return Engines().Any(p=>!String.Equals(EnginePath(p),Path.Combine(data,@"bin\winws2.exe"),StringComparison.OrdinalIgnoreCase));
@@ -939,6 +1106,9 @@ class App {
                 profile=Find<ComboBox>("Profile");
                 profile.SelectionChanged+=delegate{if(profile.SelectedItem!=null){opt.profile=(string)profile.SelectedItem;Btn("Choose").Content=opt.profile+"   ▾";Save();}};
                 Profiles();Status();
+                login=args.Contains("--login");
+                refresh=InitGitHub();
+                LoginControl();
                 Toggle("AutoStart",opt.launch,x=>opt.launch=x);
                 Toggle("AutoUpdate",opt.update,x=>opt.update=x);
                 Toggle("AutoTest",opt.test,x=>opt.test=x);
@@ -979,6 +1149,7 @@ class App {
                         }else Page("Home");
                     }
                     await Check(true);
+                    if(loginWarning!=null){Stay();Info(Find<TextBlock>("Info").Text+"\nПланировщик Windows — "+loginWarning);}
                 });};
                 new Application().Run(win);
             }catch(Exception ex){
@@ -988,6 +1159,3 @@ class App {
         }
     }
 }
-
-
-

@@ -1,5 +1,5 @@
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-        Title="RazZapret" Width="590" Height="726" MinWidth="490" MinHeight="410"
+        Title="RazZapret" Width="590" Height="850" MinWidth="490" MinHeight="410"
         WindowStyle="None" Background="#09090B" WindowStartupLocation="CenterScreen"
         ResizeMode="CanResize" FontFamily="Segoe UI" Foreground="White" FontSize="14"
         UseLayoutRounding="True">
@@ -53,7 +53,10 @@
                             <Ellipse.RenderTransform><TranslateTransform x:Name="Knob" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"/></Ellipse.RenderTransform>
                         </Ellipse>
                     </Border>
-                    <ContentPresenter VerticalAlignment="Center"/>
+                    <Border Width="19" Height="19" CornerRadius="10" BorderBrush="#858592" BorderThickness="1" Margin="0,0,9,0" Cursor="Help" ToolTip="{TemplateBinding ToolTip}" ToolTipService.InitialShowDelay="150" ToolTipService.ShowDuration="30000">
+                        <TextBlock Text="?" FontSize="13" Foreground="#CCCCD6" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </Border>
+                    <TextBlock Text="{TemplateBinding Content}" TextWrapping="Wrap" VerticalAlignment="Center"/>
                 </DockPanel>
                 <ControlTemplate.Triggers>
                     <Trigger Property="IsChecked" Value="True">
@@ -80,7 +83,7 @@
         <Button DockPanel.Dock="Right" Name="MaxBtn" Content="□" Padding="12,6" ToolTip="Развернуть или восстановить"/>
         <Button DockPanel.Dock="Right" Name="MinBtn" Content="─" Padding="11,6" ToolTip="Свернуть"/>
         <Image Name="Mark" Width="40" Height="40" Margin="5,0,10,0"/>
-        <TextBlock VerticalAlignment="Center" FontWeight="SemiBold" FontSize="21">RazZapret <Run Foreground="#A1A1AC" FontSize="13">  0.1.4</Run></TextBlock>
+        <TextBlock VerticalAlignment="Center" FontWeight="SemiBold" FontSize="21">RazZapret <Run Foreground="#A1A1AC" FontSize="13">  0.2</Run></TextBlock>
     </DockPanel>
     <ScrollViewer Name="Viewport" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
     <Grid Name="Body" Margin="4,4,4,6" MaxWidth="1250" VerticalAlignment="Center">
@@ -88,18 +91,34 @@
             <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="0"/></Grid.ColumnDefinitions>
             <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
             <StackPanel Name="Connection" VerticalAlignment="Center" Margin="4">
-                <Border Background="#141417" Padding="13,18,13,12" CornerRadius="20">
+                <Border Background="#141417" Padding="13,6,13,12" CornerRadius="20">
                     <StackPanel>
-                        <TextBlock Name="VersionLabel" Foreground="#ADADB3" HorizontalAlignment="Center"/>
-                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,4,0,14">
-                            <Grid Width="30" Height="30" Margin="0,1,6,0">
-                                <Ellipse Name="Halo" Fill="#FF4657" Opacity=".22" RenderTransformOrigin=".5,.5">
-                                    <Ellipse.RenderTransform><ScaleTransform/></Ellipse.RenderTransform>
-                                </Ellipse>
-                                <Ellipse Name="Light" Width="12" Height="12" Fill="#FF4657"/>
+                        <Grid Name="Planet" Width="204" Height="116">
+                            <Ellipse Name="Halo" Width="138" Height="116" Opacity=".36" RenderTransformOrigin=".5,.5"/>
+                            <Grid Width="180" Height="56" Name="Band" RenderTransformOrigin=".5,.5" >
+                                <Ellipse Name="Orbit" Width="174" Height="47" StrokeThickness="3.5" StrokeDashArray="34 4 9 5" StrokeDashCap="Round"/>
+                                <Ellipse Name="Orbit2" Width="149" Height="34" StrokeThickness="2" StrokeDashArray="44 5 7 4" StrokeDashCap="Round" Opacity=".74"/>
                             </Grid>
-                            <TextBlock Name="Status" FontSize="24" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                        </StackPanel>
+                            <Grid Name="Sphere" Width="80" Height="80" RenderTransformOrigin=".5,.5">
+                                <Ellipse Name="Light"/>
+                                <Ellipse>
+                                    <Ellipse.Fill>
+                                        <RadialGradientBrush GradientOrigin=".29,.21" Center=".36,.3" RadiusX=".74" RadiusY=".74">
+                                            <GradientStop Color="#B0FFFFFF" Offset="0"/>
+                                            <GradientStop Color="#00FFFFFF" Offset=".44"/>
+                                            <GradientStop Color="#88000000" Offset=".94"/>
+                                            <GradientStop Color="#36000000" Offset="1"/>
+                                        </RadialGradientBrush>
+                                    </Ellipse.Fill>
+                                </Ellipse>
+                            </Grid>
+                            <Grid Width="180" Height="56" Name="FrontBand" RenderTransformOrigin=".5,.5" Clip="M0,28 H180 V56 H0 Z">
+                                <Ellipse Name="FrontOrbit" Width="174" Height="47" StrokeThickness="3.5" StrokeDashArray="34 4 9 5" StrokeDashCap="Round"/>
+                                <Ellipse Name="FrontOrbit2" Width="149" Height="34" StrokeThickness="2" StrokeDashArray="44 5 7 4" StrokeDashCap="Round" Opacity=".74"/>
+                            </Grid>
+                        </Grid>
+                        <TextBlock Name="Status" FontSize="24" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+                        <TextBlock Name="VersionLabel" Foreground="#ADADB3" HorizontalAlignment="Center" Margin="0,3,0,10"/>
                         <UniformGrid Columns="2">
                             <Button Name="StartBtn" Background="#39E997" Foreground="#052919" FontSize="16" Padding="8,14" Content="▶    Запустить"/>
                             <Button Name="StopBtn" Background="#FF4356" Foreground="#240207" FontSize="16" Padding="8,14" Content="■    Остановить"/>
@@ -115,10 +134,11 @@
             <StackPanel Grid.Row="1" Name="Preferences" Margin="4" VerticalAlignment="Center">
                 <Border CornerRadius="16" Background="#141417" Padding="7,8">
                     <StackPanel>
-                        <CheckBox Name="AutoStart" Content="Запускать Zapret при открытии"/>
-                        <CheckBox Name="AutoUpdate" Content="Обновлять обе программы автоматически"/>
-                        <CheckBox Name="AutoTest" Content="Сравнивать профили раз в 7 дней"/>
-                        <CheckBox Name="AutoClose" Content="Закрывать окно через 8 секунд"/>
+                        <CheckBox Name="WindowsStart" Content="Включать Zapret при входе в Windows" ToolTip="После входа в свою учётную запись Windows ты сразу получишь работающий профиль. Для этого создаётся задание RazZapret в планировщике Windows."/>
+                        <CheckBox Name="AutoStart" Content="Включать Zapret при открытии вручную" ToolTip="Когда ты открываешь RazZapret сам, выбранный профиль запускается без нажатия кнопки «Запустить»."/>
+                        <CheckBox Name="AutoUpdate" Content="Устанавливать обновления автоматически" ToolTip="При запуске проверяем обе программы. Если включено, новые версии RazZapret и Zapret установятся сами. Иначе покажем кнопку установки."/>
+                        <CheckBox Name="AutoTest" Content="Подбирать лучший BAT раз в неделю" ToolTip="BAT — это набор настроек подключения. Если прошло 7 дней с прошлого сравнения, при следующем автозапуске проверим GitHub, Discord и YouTube с разными настройками и выберем лучшие. Связь может ненадолго прерываться."/>
+                        <CheckBox Name="AutoClose" Content="После запуска оставить Zapret в фоне" ToolTip="Если запуск и проверка обновлений прошли успешно, через 8 секунд закроется только окно. Zapret продолжит работать. Нажми в окне, чтобы отменить отсчёт."/>
                     </StackPanel>
                 </Border>
                 <Button Name="Shortcut" Content="Создать ярлык на рабочем столе" Margin="4,12,4,0"/>
@@ -170,6 +190,7 @@
         <TextBlock Name="TitleText" Text="Добро пожаловать в RazZapret" TextAlignment="Center" FontWeight="SemiBold" FontSize="27" TextWrapping="Wrap" Margin="0,10,0,10"/>
         <TextBlock Name="Detail" TextWrapping="Wrap" TextAlignment="Center" Foreground="#BBBBCA" FontSize="15" LineHeight="22" Margin="18,0,18,22">Проверим старые установки и подберём профиль для твоего подключения.</TextBlock>
     </StackPanel>
+    <StackPanel Name="Results" HorizontalAlignment="Center" Margin="12,0,12,12"/>
     <ProgressBar Name="Progress" Height="4" Margin="42,0"/>
     <UniformGrid Columns="2" Name="Answers" Margin="12,22,12,8" Visibility="Hidden">
         <Button Name="No" Content="Пропустить"/>
