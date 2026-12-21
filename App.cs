@@ -14,7 +14,7 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Web.Script.Serialization;
 using System.Collections.Generic;
-[assembly: AssemblyVersion("0.1.2.0")]
+[assembly: AssemblyVersion("0.1.3.0")]
 class App {
     static string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"RazZapret");
     static string data = Path.Combine(root,"engine");
@@ -102,7 +102,7 @@ class App {
         var report=new List<string>();
         try{
             foreach(string name in profile.Items.Cast<string>().OrderByDescending(x=>x==opt.profile)){
-                Find<ProgressBar>("Progress").Value=40+60*report.Count/profile.Items.Count;
+                Progress(45+50.0*report.Count/profile.Items.Count);
                 Info("Проверка "+name+" · "+(report.Count+1)+" / "+profile.Items.Count);
                 try{await Start(name);}catch(Exception e){report.Add(e.Message);continue;}
                 int n=(await Task.WhenAll(Probe("https://discord.com/"),Probe("https://www.youtube.com/"),Probe("https://i.ytimg.com/vi/dQw4w9WgXcQ/default.jpg"))).Sum();
@@ -132,15 +132,72 @@ class App {
             var req=base.GetWebRequest(uri);req.Timeout=20000;return req;
         }
     }
+    static void Migrate(string current,string next){
+        if(!File.Exists(Path.Combine(next,opt.profile)))
+            throw new IOException("В этой версии нет "+opt.profile+". Выбери другой BAT перед обновлением.");
+        string utils=Path.Combine(next,"utils");
+        Directory.CreateDirectory(utils);
+        Directory.CreateDirectory(Path.Combine(next,"lists"));
+        // Some switches are disabled by the absence of a file.
+        foreach(string flag in new[]{"game_filter.enabled","youtube_ws.enabled","check_updates.enabled"}){
+            if(!File.Exists(Path.Combine(current,"utils",flag)))File.Delete(Path.Combine(utils,flag));
+        }
+        foreach(string pattern in new[]{@"lists\*-user.txt",@"utils\*.enabled",@"bin\ACTIVE_*.bin",
+                                       @"utils\targets.txt",@"lists\ipset-all.txt",@"lists\ipset-all.txt.backup"}){
+            string sub=Path.GetDirectoryName(pattern);
+            string source=Path.Combine(current,sub);
+            if(!Directory.Exists(source))continue;
+            foreach(string item in Directory.GetFiles(source,Path.GetFileName(pattern)))
+                File.Copy(item,Path.Combine(next,sub,Path.GetFileName(item)),true);
+        }
+    }
+    static async Task ReplaceEngine(string next,string version){
+        Migrate(data,next);
+        string previous=opt.version;
+        string backup=data+"-"+Guid.NewGuid();
+        bool active=Running()!=null;
+        Stop();
+        Exception failure=null;
+        bool moved=false,installed=false;
+        try{
+            if(!Engines().Any()){
+                foreach(string driver in driverServices)await StopService(driver,data);
+            }
+            Directory.Move(data,backup);
+            moved=true;
+            Directory.Move(next,data);
+            installed=true;
+            opt.version=version;
+            Profiles();
+            if(active)await Start(opt.profile);
+            Save();
+            Status();
+        }catch(Exception e){failure=e;}
+        if(failure==null)return;
+        if(installed){
+            Stop();
+            if(!Engines().Any()){
+                foreach(string driver in driverServices)await StopService(driver,data);
+            }
+            Directory.Move(data,next);
+        }
+        if(moved)Directory.Move(backup,data);
+        opt.version=previous;
+        Profiles();Save();Status();
+        if(active)await Start(opt.profile);
+        throw new IOException("Обновление отменено. "+failure.Message);
+    }
+    static bool updateAvailable;
     static async Task<bool> Update(bool install,bool launcher){
         string repo=launcher?"ramslolx/razzapret":"Flowseal/zapret-discord-youtube";
         using(var web=new Client()){
-            web.Headers["User-Agent"]="RazZapret/0.1.2";
+            web.Headers["User-Agent"]="RazZapret/0.1.3";
             string raw=await Task.Run(()=>web.DownloadString("https://api.github.com/repos/"+repo+"/releases/latest"));
             var release=json.Deserialize<Release>(raw);
             string version=release.tag_name.TrimStart('v');
-            if(new Version(version)<=new Version(launcher?"0.1.2":opt.version)) return false;
+            if(new Version(version)<=new Version(launcher?"0.1.3":opt.version)) return false;
             if(!install)return true;
+            Btn("UpdateBtn").Content="Обновляем…";
             var asset=release.assets.Single(a=>launcher?a.name=="RazZapret.exe":a.name.EndsWith(".zip"));
             if(!asset.browser_download_url.StartsWith("https://github.com/"+repo+"/releases/download/",StringComparison.OrdinalIgnoreCase)) throw new Exception("Неизвестный источник");
             byte[] bytes=await Task.Run(()=>web.DownloadData(asset.browser_download_url));
@@ -159,36 +216,29 @@ class App {
                 Process.Start(exe);
                 Environment.Exit(0);
             }
-            string next=Extract(new MemoryStream(bytes));
-            foreach(string sub in new[]{"lists","utils"}){
-                foreach(string item in Directory.GetFiles(Path.Combine(data,sub),sub=="lists"?"*-user.txt":"*.enabled"))
-                    File.Copy(item,Path.Combine(next,sub,Path.GetFileName(item)),true);
-            }
-            bool active=Running()!=null;
-            Stop();
-            string old=data+Guid.NewGuid();
-            Directory.Move(data,old);
-            try{Directory.Move(next,data);}
-            catch{Directory.Move(old,data);throw;}
-            opt.version=version;Profiles();Save();Status();
-            if(active)await Start(opt.profile);
+            string next=await Task.Run(()=>Extract(new MemoryStream(bytes)));
+            await ReplaceEngine(next,version);
             return false;
         }
     }
 
     static async Task Check(bool startup,bool allowLaunch=true){
+        bool install=startup?opt.update:updateAvailable;
+        Btn("UpdateBtn").Content="Проверяем…";
         bool pending=false;
         var messages=new List<string>();
         foreach(bool launcher in new[]{false,true}){
             string title=launcher?"RazZapret":"Zapret";
             Info("Проверяем "+title+"…");
             try{
-                if(await Update(!startup||opt.update,launcher)){pending=true;messages.Add(title+" — доступно обновление");}
+                if(await Update(install,launcher)){pending=true;messages.Add(title+" — доступно обновление");}
             }catch(WebException e){
                 var r=e.Response as HttpWebResponse;
                 if(!launcher||r==null||r.StatusCode!=HttpStatusCode.NotFound)messages.Add(title+" — нет связи с GitHub");
             }catch(Exception e){messages.Add(title+" — "+e.Message);}
         }
+        updateAvailable=pending;
+        Btn("UpdateBtn").Content=pending?"Установить обновления":"Проверить обновления";
         string msg=messages.Count==0?"Установлены актуальные версии":String.Join("\n",messages);
         Info(msg);
         if(startup&&opt.launch&&allowLaunch){
@@ -198,20 +248,39 @@ class App {
         }
     }
 
+    static void Reveal(FrameworkElement element,int duration,double offset){
+        var slide=new TranslateTransform();
+        element.RenderTransform=slide;
+        var easing=new CubicEase{EasingMode=EasingMode.EaseOut};
+        slide.BeginAnimation(TranslateTransform.YProperty,new DoubleAnimation(offset,0,TimeSpan.FromMilliseconds(duration)){EasingFunction=easing});
+        element.BeginAnimation(UIElement.OpacityProperty,new DoubleAnimation(0,1,TimeSpan.FromMilliseconds(duration*.85)){
+            EasingFunction=new SineEase{EasingMode=EasingMode.EaseInOut}});
+    }
     static void Page(string name){
         foreach(var id in new[]{"Setup","Home","Rules","Picker"})
             Find<FrameworkElement>(id).Visibility=id==name?Visibility.Visible:Visibility.Collapsed;
-        var page=Find<FrameworkElement>(name);
-        var slide=new TranslateTransform();
-        page.RenderTransform=slide;
-        slide.BeginAnimation(TranslateTransform.YProperty,new DoubleAnimation(18,0,TimeSpan.FromMilliseconds(330)){
-            EasingFunction=new CubicEase{EasingMode=EasingMode.EaseOut}});
-        page.BeginAnimation(UIElement.OpacityProperty,new DoubleAnimation(0,1,TimeSpan.FromMilliseconds(300)));
+        Find<ScrollViewer>("Viewport").ScrollToTop();
+        Reveal(Find<FrameworkElement>(name),name=="Setup"?1050:600,20);
+    }
+    static void Progress(double value){
+        var bar=Find<ProgressBar>("Progress");
+        bar.BeginAnimation(ProgressBar.ValueProperty,new DoubleAnimation(bar.Value,value,TimeSpan.FromMilliseconds(850)){
+            EasingFunction=new SineEase{EasingMode=EasingMode.EaseInOut}});
+    }
+    static async Task Prompt(string step,string title,string detail){
+        var block=Find<FrameworkElement>("Prompt");
+        block.BeginAnimation(UIElement.OpacityProperty,new DoubleAnimation(block.Opacity,0,TimeSpan.FromMilliseconds(240)));
+        await Task.Delay(250);
+        if(step!=null)Find<TextBlock>("Step").Text=step;
+        Find<TextBlock>("TitleText").Text=title;
+        Find<TextBlock>("Detail").Text=detail;
+        block.Opacity=1;
+        Reveal(block,680,12);
     }
     static void Pulse(FrameworkElement element,double from,double to){
         var scale=new ScaleTransform();
         element.RenderTransform=scale;
-        var animation=new DoubleAnimation(from,to,TimeSpan.FromSeconds(.88)){
+        var animation=new DoubleAnimation(from,to,TimeSpan.FromSeconds(1.65)){
             AutoReverse=true,RepeatBehavior=RepeatBehavior.Forever,EasingFunction=new SineEase()};
         scale.BeginAnimation(ScaleTransform.ScaleXProperty,animation);
         scale.BeginAnimation(ScaleTransform.ScaleYProperty,animation);
@@ -248,50 +317,186 @@ class App {
         win.Height=Math.Min(win.Height,SystemParameters.WorkArea.Height);
         var rotation=new RotateTransform();
         Find<FrameworkElement>("Spinner").RenderTransform=rotation;
-        rotation.BeginAnimation(RotateTransform.AngleProperty,new DoubleAnimation(0,360,TimeSpan.FromSeconds(1.25)){
+        rotation.BeginAnimation(RotateTransform.AngleProperty,new DoubleAnimation(0,360,TimeSpan.FromSeconds(2.6)){
             RepeatBehavior=RepeatBehavior.Forever});
-        Pulse(Find<FrameworkElement>("SplashLogo"),.84,1.05);
+        Pulse(Find<FrameworkElement>("SplashLogo"),.95,1.04);
+        var ripple=Find<FrameworkElement>("Ripple");
+        var scale=new ScaleTransform();
+        ripple.RenderTransform=scale;
+        var expand=new DoubleAnimation(.91,1.36,TimeSpan.FromSeconds(2.7)){
+            RepeatBehavior=RepeatBehavior.Forever,EasingFunction=new SineEase{EasingMode=EasingMode.EaseOut}};
+        scale.BeginAnimation(ScaleTransform.ScaleXProperty,expand);
+        scale.BeginAnimation(ScaleTransform.ScaleYProperty,expand);
+        ripple.BeginAnimation(UIElement.OpacityProperty,new DoubleAnimation(.65,0,TimeSpan.FromSeconds(2.7)){
+            RepeatBehavior=RepeatBehavior.Forever});
         Pulse(Find<FrameworkElement>("Halo"),.62,1);
     }
     static Button Btn(string id){return Find<Button>(id);}
+    static readonly string[] ruleFiles={"list-general-user.txt","list-exclude-user.txt","ipset-exclude-user.txt"};
+    static readonly string[] samples={"domain.example.abc","domain.example.abc","203.0.113.113/32"};
+    static readonly string[][] sets={
+        new[]{"Discord","discord.com","discord.gg","discordapp.com","discordapp.net","discord.media"},
+        new[]{"YouTube","youtube.com","youtu.be","googlevideo.com","ytimg.com"},
+        new[]{"Steam","steampowered.com","steamcommunity.com","steamstatic.com"}
+    };
+    static readonly string[] modes={"Авто","Через Zapret","В обход"};
+    static readonly List<string>[] rules=ruleFiles.Select(x=>new List<string>()).ToArray();
+    static readonly List<string>[] notes=ruleFiles.Select(x=>new List<string>()).ToArray();
+    static string RulePath(int index){return Path.Combine(data,"lists",ruleFiles[index]);}
+    static void LoadRules(){
+        for(int i=0;i<rules.Length;i++){
+            rules[i].Clear();
+            notes[i].Clear();
+            if(!File.Exists(RulePath(i)))continue;
+            foreach(string raw in File.ReadAllLines(RulePath(i))){
+                string line=raw.Trim();
+                if(line.Length==0||line==samples[i])continue;
+                if(line.StartsWith("#")||line.StartsWith(";"))notes[i].Add(raw);
+                else if(!rules[i].Contains(line,StringComparer.OrdinalIgnoreCase))rules[i].Add(line);
+            }
+        }
+        Find<TextBox>("Address").Clear();
+        Find<TextBlock>("RuleHelp").Text="«Авто» использует правила текущего BAT. IP можно добавить в обход.";
+        DrawRules();
+    }
+    static void SaveRules(){
+        for(int i=0;i<rules.Length;i++){
+            string path=RulePath(i);
+            var contents=notes[i].Concat(rules[i].DefaultIfEmpty(samples[i]));
+            File.WriteAllLines(path+".new",contents);
+            if(File.Exists(path))File.Replace(path+".new",path,null);
+            else File.Move(path+".new",path);
+        }
+    }
+    static void Assign(IEnumerable<string> hosts,int target){
+        foreach(string host in hosts){
+            foreach(var list in rules)list.RemoveAll(s=>String.Equals(s,host,StringComparison.OrdinalIgnoreCase));
+            if(target>=0)rules[target].Add(host);
+        }
+    }
+    static Brush Paint(string hex){return (Brush)new BrushConverter().ConvertFromString(hex);}
+    static Button Choice(string label,bool selected,int mode){
+        var b=new Button{Content=label,FontSize=13,Padding=new Thickness(9,7,9,7),Margin=new Thickness(2)};
+        if(selected){
+            b.Background=Paint(new[]{"#40414C","#155137","#5A2732"}[mode]);
+            b.Foreground=Paint(new[]{"#FFFFFF","#75F6B1","#FFA7AF"}[mode]);
+        }
+        return b;
+    }
+    static TextBlock Label(string text){
+        return new TextBlock{Text=text,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(6,0,4,0),
+            TextTrimming=TextTrimming.CharacterEllipsis,ToolTip=text};
+    }
+    static void DrawRules(){
+        var presets=Find<StackPanel>("Presets");
+        var custom=Find<StackPanel>("CustomRules");
+        presets.Children.Clear();
+        custom.Children.Clear();
+        var grouped=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach(var set in sets){
+            var names=set.Skip(1).ToArray();
+            int state=-1;
+            for(int i=0;i<2;i++){
+                if(names.All(x=>rules[i].Contains(x,StringComparer.OrdinalIgnoreCase)))state=i;
+            }
+            bool mixed=names.Any(x=>rules[0].Concat(rules[1]).Contains(x,StringComparer.OrdinalIgnoreCase));
+            if(state>=0)grouped.UnionWith(names);
+            var row=new DockPanel{Margin=new Thickness(0,3,0,3)};
+            var buttons=new StackPanel{Orientation=Orientation.Horizontal};
+            DockPanel.SetDock(buttons,Dock.Right);
+            row.Children.Add(buttons);
+            var title=Label(set[0]);
+            title.ToolTip=String.Join(", ",names);
+            title.FontWeight=FontWeights.SemiBold;
+            row.Children.Add(title);
+            for(int i=0;i<3;i++){
+                int target=i-1;
+                var b=Choice(modes[i],target==state&&(state>=0||!mixed),i);
+                b.Click+=delegate{
+                    Assign(names,target);
+                    DrawRules();
+                    Find<TextBlock>("RuleHelp").Text=set[0]+" · "+modes[target+1]+". Нажми «Сохранить правила».";
+                };
+                buttons.Children.Add(b);
+            }
+            presets.Children.Add(row);
+        }
+        for(int i=0;i<3;i++){
+            int index=i;
+            foreach(string item in rules[index].Where(x=>!grouped.Contains(x))){
+                var row=new DockPanel{Margin=new Thickness(0,1,0,1)};
+                var remove=Choice("×",false,0);
+                remove.ToolTip="Удалить правило";
+                remove.Click+=delegate{rules[index].Remove(item);DrawRules();};
+                DockPanel.SetDock(remove,Dock.Right);
+                row.Children.Add(remove);
+                var mode=Label(index==0?"Через Zapret":"В обход");
+                mode.Foreground=Paint(index==0?"#52E4A1":"#FF919B");
+                DockPanel.SetDock(mode,Dock.Right);
+                row.Children.Add(mode);
+                row.Children.Add(Label(item));
+                custom.Children.Add(row);
+            }
+        }
+        Find<TextBlock>("Count").Text=custom.Children.Count>0?"Свои правила · "+custom.Children.Count:"";
+    }
+    static string Normalize(string input,ref int target){
+        string text=input.Trim();
+        if(text.Length==0||text.Any(Char.IsWhiteSpace))return null;
+        string[] pair=text.Split('/');
+        IPAddress ip;
+        if(IPAddress.TryParse(pair[0],out ip)){
+            if(target==0||pair.Length>2)return null;
+            int bits;
+            target=2;
+            if(pair.Length==1)return ip.ToString();
+            if(!Int32.TryParse(pair[1],out bits)||bits<0||bits>ip.GetAddressBytes().Length*8)return null;
+            return ip+"/"+bits;
+        }
+        Uri url;
+        if(!text.Contains("://"))text="https://"+text;
+        if(!Uri.TryCreate(text,UriKind.Absolute,out url)||url.HostNameType!=UriHostNameType.Dns||
+            (url.Scheme!="http"&&url.Scheme!="https")||url.UserInfo.Length!=0)return null;
+        string host=url.IdnHost.TrimEnd('.').ToLowerInvariant();
+        if(!host.Contains(".")||host=="domain.example.abc"||host.Contains("_"))return null;
+        return host;
+    }
+    static void AddSite(int target){
+        var address=Find<TextBox>("Address");
+        string host=Normalize(address.Text,ref target);
+        var help=Find<TextBlock>("RuleHelp");
+        if(host==null){
+            help.Text="Введи ссылку или домен, например example.org. Для IP выбери «В обход Zapret».";
+            address.Focus();
+            return;
+        }
+        Assign(new[]{host},target);
+        address.Clear();
+        DrawRules();
+        help.Text=host+" · "+modes[Math.Min(2,target+1)]+". Нажми «Сохранить правила».";
+    }
     static void Editor(){
-        var boxes=new[]{"Domains","Exceptions","Ips"}.Select(Find<TextBox>).ToArray();
-        var paths=new[]{"list-general-user","list-exclude-user","ipset-exclude-user"}
-            .Select(x=>Path.Combine(data,"lists",x+".txt")).ToArray();
-        string[] selected=null;
-        foreach(var group in new[]{"Discord discord.com discord.gg discordapp.com discordapp.net discord.media","YouTube youtube.com youtu.be googlevideo.com ytimg.com","Steam steampowered.com steamcommunity.com steamstatic.com"}){
-            var parts=group.Split(' ');
-            var b=new Button{Content=parts[0]};
-
-            var panel=Find<System.Windows.Controls.Primitives.UniformGrid>("Groups");
-            panel.Children.Add(b);
-            b.Click+=delegate{
-                selected=parts.Skip(1).ToArray();
-                foreach(Button item in panel.Children)item.ClearValue(Control.BackgroundProperty);
-                b.Background=System.Windows.Media.Brushes.DarkSlateGray;
-            };
-            if(selected==null)b.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        }
-        foreach(var id in new[]{"Include","Exclude"}){
-            Btn(id).Click+=delegate{
-                for(int i=0;i<2;i++){
-                    var lines=boxes[i].Text.Split('\r','\n').Select(x=>x.Trim()).Except(selected,StringComparer.OrdinalIgnoreCase);
-                    if(i==(id=="Include"?0:1))lines=lines.Concat(selected);
-                    boxes[i].Text=String.Join(Environment.NewLine,lines.Where(x=>x.Length>0));
-                }
-            };
-        }
-        Btn("Sites").Click+=delegate{Run(async delegate{
-            for(int i=0;i<3;i++)boxes[i].Text=File.Exists(paths[i])?File.ReadAllText(paths[i]):"";
-            Page("Rules");await Task.Yield();
-        });};
+        var address=Find<TextBox>("Address");
+        address.TextChanged+=delegate{Find<TextBlock>("Hint").Visibility=address.Text.Length==0?Visibility.Visible:Visibility.Collapsed;};
+        address.KeyDown+=(s,e)=>{if(e.Key==System.Windows.Input.Key.Enter){AddSite(0);e.Handled=true;}};
+        Btn("Include").Click+=delegate{AddSite(0);};
+        Btn("Exclude").Click+=delegate{AddSite(1);};
+        Btn("Sites").Click+=delegate{
+            try{LoadRules();Page("Rules");}catch(Exception e){Info(e.Message);}
+        };
         Btn("Back").Click+=delegate{Page("Home");};
-        Btn("Apply").Click+=delegate{Run(async delegate{
-            Page("Home");
-            for(int i=0;i<3;i++)File.WriteAllText(paths[i],boxes[i].Text);
-            if(Running()!=null)await Start(opt.profile);
-            Info("Правила сохранены.");
-        });};
+        Btn("Apply").Click+=delegate{
+            if(!String.IsNullOrWhiteSpace(address.Text)){
+                Find<TextBlock>("RuleHelp").Text="Сначала выбери «Через Zapret» или «В обход Zapret» для введённого адреса.";
+                return;
+            }
+            Run(async delegate{
+                Page("Home");
+                SaveRules();
+                if(Running()!=null)await Start(opt.profile);
+                Info("Правила сохранены.");
+            });
+        };
         Btn("CancelPick").Click+=delegate{Page("Home");};
         Btn("Choose").Click+=delegate{
             var list=Find<StackPanel>("Choices");
@@ -306,15 +511,18 @@ class App {
     }
     static TaskCompletionSource<bool> answer;
     static async Task<bool> Ask(string title,string detail,string action){
-        Find<TextBlock>("TitleText").Text=title;
-        Find<TextBlock>("Detail").Text=detail;
+        await Prompt(null,title,detail);
         Btn("Yes").Content=action;
         Btn("Yes").Background=new SolidColorBrush(action=="Повторить"?Color.FromRgb(57,233,151):Color.FromRgb(255,76,94));
         answer=new TaskCompletionSource<bool>();
         Find<FrameworkElement>("Answers").Visibility=Visibility.Visible;
+        Reveal(Find<FrameworkElement>("Answers"),640,14);
         bool result=await answer.Task;
         answer=null;
-        Find<FrameworkElement>("Answers").Visibility=Visibility.Collapsed;
+        var buttons=Find<FrameworkElement>("Answers");
+        buttons.BeginAnimation(UIElement.OpacityProperty,new DoubleAnimation(1,0,TimeSpan.FromMilliseconds(210)));
+        await Task.Delay(220);
+        buttons.Visibility=Visibility.Hidden;
         return result;
     }
     static bool Plain(string path){
@@ -496,33 +704,82 @@ class App {
             Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin,
             Microsoft.VisualBasic.FileIO.UICancelOption.ThrowException);
     }
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential,CharSet=System.Runtime.InteropServices.CharSet.Unicode)]
+    struct ShellOperation {
+        public IntPtr owner;
+        public uint operation;
+        public string source;
+        public string destination;
+        public ushort flags;
+        public bool aborted;
+        public IntPtr mappings;
+        public string title;
+    }
+    [System.Runtime.InteropServices.DllImport("shell32.dll",CharSet=System.Runtime.InteropServices.CharSet.Unicode)]
+    static extern int SHFileOperation(ref ShellOperation operation);
+
+    static bool RecycleCache(string dir){
+        try{
+            if(!Directory.Exists(dir))return true;
+            if(!Plain(dir)||LockedItem(dir)!=null)return false;
+            // Keep shell error dialogs out of the wizard. Report failures in our own retry screen.
+            const ushort silent=4, noConfirmation=16, allowUndo=64, noErrorUI=1024;
+            var move=new ShellOperation{
+                operation=3,source=dir+"\0\0",flags=silent|noConfirmation|allowUndo|noErrorUI};
+            return SHFileOperation(ref move)==0&&!move.aborted&&!Directory.Exists(dir);
+        }catch(IOException){return false;}
+        catch(UnauthorizedAccessException){return false;}
+    }
+    static async Task ClearCache(string[] cache,string summary){
+        if(cache.Length==0){
+            Info(summary+"\nКэш Discord не найден.");
+            await Task.Delay(1500);
+            return;
+        }
+        if(!await Ask("Очистить кэш Discord?",summary+
+            "\nЗакрой Discord через значок в трее. Переместим в корзину только Cache, Code Cache и GPUCache. Найдено папок: "+cache.Length+".","Очистить"))return;
+        var pending=cache.ToList();
+        do{
+            Find<TextBlock>("TitleText").Text="Очищаем кэш Discord";
+            foreach(var dir in pending.ToArray()){
+                Info(Path.GetFileName(Path.GetDirectoryName(dir))+"  ·  "+Path.GetFileName(dir));
+                await Task.Delay(140);
+                if(RecycleCache(dir))pending.Remove(dir);
+            }
+            if(pending.Count==0){Info("Кэш Discord очищен.");await Task.Delay(900);return;}
+        }while(await Ask("Кэш пока занят",
+            "Закрой Discord полностью через значок в трее и нажми «Повторить». Можно пропустить и продолжить настройку.\n"+
+            String.Join(", ",pending.Select(p=>Path.GetFileName(Path.GetDirectoryName(p))+" / "+Path.GetFileName(p))),"Повторить"));
+        Info("Пропущено папок кэша: "+pending.Count+".");
+    }
     static async Task Setup(bool first){
         Page("Setup");
-        Find<TextBlock>("TitleText").Text="Ищем Zapret на компьютере";
-        Find<TextBlock>("Detail").Text="Проверяем запущенные процессы и папки установки";
-        var bar=Find<ProgressBar>("Progress");
-        bar.Value=5;
+        Progress(2);
+        if(!first)Find<FrameworkElement>("Prompt").Opacity=0;
         try{
-            await Task.Delay(1100);
+            if(first){
+                Reveal(Find<FrameworkElement>("Prompt"),1250,24);
+                Find<TextBlock>("Step").Text="ПЕРВЫЙ ЗАПУСК";
+                Find<TextBlock>("TitleText").Text="Добро пожаловать в RazZapret";
+                Info("Проверим старые установки и подберём профиль для твоего подключения.");
+                await Task.Delay(2350);
+            }
+            Progress(10);
+            await Prompt(first?"01   /   03     •     ПРОВЕРКА":"01   /   02     •     ПРОВЕРКА","Ищем другие копии Zapret","Проверяем папки, процессы и службы Windows");
             var folders=await Task.Run(()=>Scan());
-            bar.Value=20;
+            await Task.Delay(1200);
+            Progress(23);
             foreach(string dir in folders)await CleanFolder(dir);
-            bar.Value=35;
+            Progress(35);
+            Find<TextBlock>("Step").Text=first?"02   /   03     •     ОЧИСТКА":"02   /   02     •     ОЧИСТКА";
             string roaming=Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
             var cache=(from app in new[]{"discord","discordcanary","discordptb"}
                        from sub in new[]{"Cache","Code Cache","GPUCache"}
                        let dir=Path.Combine(roaming,app,sub)
                        where Plain(dir) select dir).ToArray();
             string summary=folders.Any()?"Проверено папок: "+folders.Count()+". В корзине: "+folders.Count(d=>!Directory.Exists(d))+".":"Других папок Zapret не найдено.";
-            Info(summary);
-            if(cache.Length>0){
-                if(await Ask("Очистить кэш Discord?",summary+"\n\nЗакрой Discord. В корзину отправятся только найденные папки Cache, Code Cache и GPUCache ("+cache.Length+").","Очистить")){
-                    foreach(string dir in cache)if(Plain(dir))Recycle(dir);
-                }
-            }else{
-                Find<TextBlock>("Detail").Text=summary+"\nКэш Discord не найден.";
-                await Task.Delay(1200);
-            }
+            if(cache.Length==0)await Prompt(null,"Проверка кэша",summary);
+            await ClearCache(cache,summary);
             if(first){
                 if(Outside()){
                     Find<TextBlock>("TitleText").Text="Другая копия уже работает";
@@ -530,12 +787,17 @@ class App {
                     await Task.Delay(2600);
                     throw new Exception(Find<TextBlock>("Detail").Text);
                 }
-                Find<TextBlock>("TitleText").Text="Подбираем профиль";
+                await Prompt("03   /   03     •     ПОДКЛЮЧЕНИЕ","Подбираем профиль","Проверяем доступ к Discord и YouTube. Это может занять несколько минут.");
+                await Task.Delay(1700);
                 await Compare();
                 if(!opt.launch)Stop();
                 opt.ready=true;Save();
             }
-            bar.Value=100;
+            Progress(100);
+            await Prompt("ГОТОВО",first?"Профиль выбран":"Проверка завершена",first?opt.profile:Find<TextBlock>("Info").Text);
+            await Task.Delay(1750);
+            Find<FrameworkElement>("Setup").BeginAnimation(UIElement.OpacityProperty,new DoubleAnimation(1,0,TimeSpan.FromMilliseconds(430)));
+            await Task.Delay(450);
         }finally{Page("Home");}
     }
     static bool Outside(){
@@ -590,6 +852,7 @@ class App {
                     var p=Process.Start(new ProcessStartInfo("cmd.exe","/d /c service.bat"){WorkingDirectory=data});
                     await Task.Run(()=>p.WaitForExit());Status();
                 });};
+                if(opt.ready)Find<FrameworkElement>("Setup").Visibility=Visibility.Collapsed;
                 win.ContentRendered+=delegate{Run(async delegate{
                     if(!opt.ready){
                         string error=null;
@@ -600,7 +863,7 @@ class App {
                             return;
                         }
                     }
-                    Page("Home");
+                    else Page("Home");
                     await Check(true);
                 });};
                 new Application().Run(win);
