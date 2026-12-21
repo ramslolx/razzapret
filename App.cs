@@ -10,9 +10,11 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Markup;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Web.Script.Serialization;
 using System.Collections.Generic;
-[assembly: AssemblyVersion("0.1.1.0")]
+[assembly: AssemblyVersion("0.1.2.0")]
 class App {
     static string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"RazZapret");
     static string data = Path.Combine(root,"engine");
@@ -27,7 +29,7 @@ class App {
     static Options opt=new Options();
     static Window win;
     static ComboBox profile;
-    static bool busy;
+    static bool busy,allowClose;
     static System.Threading.Mutex mutexHandle;
     static T Find<T>(string name) where T:class { return win.FindName(name) as T; }
     static void Info(string s){Find<TextBlock>("Detail").Text=s; Find<TextBlock>("Info").Text=s; }
@@ -50,7 +52,11 @@ class App {
             String.Equals(EnginePath(p),Path.Combine(data,@"bin\winws2.exe"),StringComparison.OrdinalIgnoreCase));
     }
     static void Status(){
-        Find<TextBlock>("Status").Text=Running()==null?"○  Остановлен":"●  Zapret работает";
+        bool active=Running()!=null;
+        Find<TextBlock>("Status").Text=active?"Zapret работает":"Остановлен";
+        var color=active?Color.FromRgb(57,233,151):Color.FromRgb(255,67,86);
+        foreach(var id in new[]{"Light","Halo"})
+            Find<System.Windows.Shapes.Ellipse>(id).Fill=new SolidColorBrush(color);
         Find<TextBlock>("VersionLabel").Text="Zapret  "+opt.version;
     }
     static void Stop(){
@@ -112,8 +118,15 @@ class App {
         }finally{Stop();}
         await Start(opt.profile);
     }
-    public class Asset {public string name, browser_download_url, digest;}
-    public class Release {public string tag_name; public Asset[] assets;}
+    public class Asset {
+        public string name {get;set;}
+        public string browser_download_url {get;set;}
+        public string digest {get;set;}
+    }
+    public class Release {
+        public string tag_name {get;set;}
+        public Asset[] assets {get;set;}
+    }
     class Client:WebClient {
         protected override WebRequest GetWebRequest(Uri uri){
             var req=base.GetWebRequest(uri);req.Timeout=20000;return req;
@@ -122,11 +135,11 @@ class App {
     static async Task<bool> Update(bool install,bool launcher){
         string repo=launcher?"ramslolx/razzapret":"Flowseal/zapret-discord-youtube";
         using(var web=new Client()){
-            web.Headers["User-Agent"]="RazZapret/0.1.1";
+            web.Headers["User-Agent"]="RazZapret/0.1.2";
             string raw=await Task.Run(()=>web.DownloadString("https://api.github.com/repos/"+repo+"/releases/latest"));
             var release=json.Deserialize<Release>(raw);
             string version=release.tag_name.TrimStart('v');
-            if(new Version(version)<=new Version(launcher?"0.1.1":opt.version)) return false;
+            if(new Version(version)<=new Version(launcher?"0.1.2":opt.version)) return false;
             if(!install)return true;
             var asset=release.assets.Single(a=>launcher?a.name=="RazZapret.exe":a.name.EndsWith(".zip"));
             if(!asset.browser_download_url.StartsWith("https://github.com/"+repo+"/releases/download/",StringComparison.OrdinalIgnoreCase)) throw new Exception("Неизвестный источник");
@@ -181,13 +194,64 @@ class App {
         if(startup&&opt.launch&&allowLaunch){
             if(opt.test&&(DateTime.UtcNow-opt.last).TotalDays>=7){await Compare();if(messages.Count>0)Info(msg);}
             else if(Running()==null)await Start(opt.profile);
-            if(opt.close&&!pending&&messages.Count==0) win.Close();
+            if(opt.close&&!pending&&messages.Count==0){allowClose=true;win.Close();}
         }
     }
 
     static void Page(string name){
         foreach(var id in new[]{"Setup","Home","Rules","Picker"})
             Find<FrameworkElement>(id).Visibility=id==name?Visibility.Visible:Visibility.Collapsed;
+        var page=Find<FrameworkElement>(name);
+        var slide=new TranslateTransform();
+        page.RenderTransform=slide;
+        slide.BeginAnimation(TranslateTransform.YProperty,new DoubleAnimation(18,0,TimeSpan.FromMilliseconds(330)){
+            EasingFunction=new CubicEase{EasingMode=EasingMode.EaseOut}});
+        page.BeginAnimation(UIElement.OpacityProperty,new DoubleAnimation(0,1,TimeSpan.FromMilliseconds(300)));
+    }
+    static void Pulse(FrameworkElement element,double from,double to){
+        var scale=new ScaleTransform();
+        element.RenderTransform=scale;
+        var animation=new DoubleAnimation(from,to,TimeSpan.FromSeconds(.88)){
+            AutoReverse=true,RepeatBehavior=RepeatBehavior.Forever,EasingFunction=new SineEase()};
+        scale.BeginAnimation(ScaleTransform.ScaleXProperty,animation);
+        scale.BeginAnimation(ScaleTransform.ScaleYProperty,animation);
+    }
+    static void Layout(){
+        bool wide=win.ActualWidth>=985;
+        var home=Find<Grid>("Home");
+        home.ColumnDefinitions[1].Width=wide?new GridLength(1,GridUnitType.Star):new GridLength(0);
+        var preferences=Find<FrameworkElement>("Preferences");
+        Grid.SetColumn(preferences,wide?1:0);
+        Grid.SetRow(preferences,wide?0:1);
+    }
+    static void Maximize(){
+        win.WindowState=win.WindowState==WindowState.Maximized?WindowState.Normal:WindowState.Maximized;
+    }
+    static void WindowSetup(){
+        using(var stream=Resource("logo")){
+            var frames=new System.Windows.Media.Imaging.IconBitmapDecoder(stream,
+                System.Windows.Media.Imaging.BitmapCreateOptions.PreservePixelFormat,
+                System.Windows.Media.Imaging.BitmapCacheOption.OnLoad).Frames;
+            var logo=frames.OrderByDescending(f=>f.PixelWidth).First();
+            win.Icon=logo;
+            Find<Image>("Mark").Source=logo;
+            Find<Image>("SplashLogo").Source=logo;
+        }
+        Find<FrameworkElement>("Header").MouseLeftButtonDown+=(s,e)=>{
+            if(e.ClickCount==2)Maximize();
+            else if(win.WindowState==WindowState.Normal)win.DragMove();
+        };
+        Btn("MinBtn").Click+=delegate{win.WindowState=WindowState.Minimized;};
+        Btn("MaxBtn").Click+=delegate{Maximize();};
+        win.StateChanged+=delegate{Btn("MaxBtn").Content=win.WindowState==WindowState.Maximized?"❐":"□";};
+        win.SizeChanged+=delegate{Layout();};
+        win.Height=Math.Min(win.Height,SystemParameters.WorkArea.Height);
+        var rotation=new RotateTransform();
+        Find<FrameworkElement>("Spinner").RenderTransform=rotation;
+        rotation.BeginAnimation(RotateTransform.AngleProperty,new DoubleAnimation(0,360,TimeSpan.FromSeconds(1.25)){
+            RepeatBehavior=RepeatBehavior.Forever});
+        Pulse(Find<FrameworkElement>("SplashLogo"),.84,1.05);
+        Pulse(Find<FrameworkElement>("Halo"),.62,1);
     }
     static Button Btn(string id){return Find<Button>(id);}
     static void Editor(){
@@ -245,6 +309,7 @@ class App {
         Find<TextBlock>("TitleText").Text=title;
         Find<TextBlock>("Detail").Text=detail;
         Btn("Yes").Content=action;
+        Btn("Yes").Background=new SolidColorBrush(action=="Повторить"?Color.FromRgb(57,233,151):Color.FromRgb(255,76,94));
         answer=new TaskCompletionSource<bool>();
         Find<FrameworkElement>("Answers").Visibility=Visibility.Visible;
         bool result=await answer.Task;
@@ -268,26 +333,154 @@ class App {
     static string EnginePath(Process p){
         try{return p.MainModule.FileName;}catch{return "";}
     }
-    static string ServiceFolder(){
-        string cmd=Microsoft.Win32.Registry.GetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\zapret","ImagePath","") as string;
-        if(String.IsNullOrEmpty(cmd))return null;
-        string exe=cmd.StartsWith("\"")?cmd.Split('"')[1]:cmd.Split(' ')[0];
-        if(!Path.IsPathRooted(exe)||!System.Text.RegularExpressions.Regex.IsMatch(exe,@"\\bin\\winws2?\.exe$",System.Text.RegularExpressions.RegexOptions.IgnoreCase))return null;
-        return Path.GetDirectoryName(Path.GetDirectoryName(exe));
+    static readonly string[] driverServices={"WinDivert","WinDivert14"};
+    static string ServiceFolder(string name="zapret"){
+        var command=Microsoft.Win32.Registry.GetValue(
+            @"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\"+name,"ImagePath",null) as string;
+        return BinaryFolder(name,command);
     }
-    static async Task RemoveService(){
-        foreach(var action in new[]{"stop","delete"}){
-            using(var p=Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,"sc.exe"),action+" zapret"){UseShellExecute=false,CreateNoWindow=true})){
-                await Task.Run(()=>p.WaitForExit());
-                if(p.ExitCode!=0&&p.ExitCode!=1062)throw new IOException("Служба zapret: ошибка "+p.ExitCode+". Папка сохранена.");
-            }
-            await Task.Delay(750);
+    static string BinaryFolder(string name,string command){
+        if(String.IsNullOrWhiteSpace(command))return null;
+        string path=command.Trim();
+        if(path.StartsWith("\"")){
+            int end=path.IndexOf('"',1);
+            if(end<0)return null;
+            path=path.Substring(1,end-1);
+        }else if(name=="zapret"){
+            int end=path.IndexOf(".exe ",StringComparison.OrdinalIgnoreCase);
+            if(end>=0)path=path.Substring(0,end+4);
         }
+        if(path.StartsWith(@"\??\")||path.StartsWith(@"\\?\"))path=path.Substring(4);
+        if(!System.Text.RegularExpressions.Regex.IsMatch(path,@"^[A-Za-z]:\\"))return null;
+        string pattern=name=="zapret"?@"\\bin\\winws2?\.exe$":@"\\bin\\WinDivert(32|64)?\.sys$";
+        if(!System.Text.RegularExpressions.Regex.IsMatch(path,pattern,System.Text.RegularExpressions.RegexOptions.IgnoreCase))return null;
+        return Path.GetDirectoryName(Path.GetDirectoryName(Path.GetFullPath(path)));
+    }
+    static bool Owns(string name,string dir){
+        return String.Equals(ServiceFolder(name),dir,StringComparison.OrdinalIgnoreCase);
+    }
+    static async Task ServiceCommand(string name,string action){
+        var psi=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,"sc.exe"),action+" "+name){
+            UseShellExecute=false,CreateNoWindow=true};
+        using(var process=Process.Start(psi)){
+            if(!await Task.Run(()=>process.WaitForExit(10000)))
+                throw new IOException("Windows не ответила на запрос к "+name+".");
+            int code=process.ExitCode;
+            if(code==0||code==1060||code==1062||code==1072)return;
+            throw new IOException(name+" ("+code+") — "+new System.ComponentModel.Win32Exception(code).Message);
+        }
+    }
+    static async Task StopService(string name,string dir){
+        if(!Owns(name,dir))return;
+        Info("Останавливаем "+name+"…");
+        using(var service=new System.ServiceProcess.ServiceController(name)){
+            bool requested=false;
+            for(int i=0;i<48;i++){
+                if(!Owns(name,dir))return;
+                try{
+                    service.Refresh();
+                    var state=service.Status;
+                    if(state==System.ServiceProcess.ServiceControllerStatus.Stopped)return;
+                    if(!requested && state!=System.ServiceProcess.ServiceControllerStatus.StopPending){
+                        await ServiceCommand(name,"stop");
+                        requested=true;
+                    }
+                }catch(InvalidOperationException ex){
+                    var error=ex.InnerException as System.ComponentModel.Win32Exception;
+                    if(error!=null && error.NativeErrorCode==1060)return;
+                    if(error==null || error.NativeErrorCode!=1072)throw;
+                }
+                if(!requested && Microsoft.Win32.Registry.GetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\"+name,"DeleteFlag",null)!=null){
+                    await ServiceCommand(name,"stop");
+                    requested=true;
+                }
+                await Task.Delay(250);
+            }
+        }
+        throw new IOException(name+" всё ещё занят. Закрой программы, использующие WinDivert, или перезагрузи ПК.");
+    }
+    [System.Runtime.InteropServices.DllImport("kernel32.dll",CharSet=System.Runtime.InteropServices.CharSet.Unicode,SetLastError=true)]
+    static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFile(
+        string path,uint access,uint sharing,IntPtr security,uint disposition,uint flags,IntPtr template);
+    static string LockedItem(string dir){
+        // Request DELETE access without changing the file. Detect open handles that deny sharing.
+        var queue=new Stack<string>();
+        queue.Push(dir);
+        while(queue.Count>0){
+            string path=queue.Pop();
+            var attributes=File.GetAttributes(path);
+            if((attributes&FileAttributes.ReparsePoint)!=0)
+                throw new IOException("В папке обнаружена ссылка. Проверь её вручную: "+path);
+            using(var h=CreateFile(path,0x10000,7,IntPtr.Zero,3,0x02000000,IntPtr.Zero)){
+                if(h.IsInvalid)return path;
+            }
+            if((attributes&FileAttributes.Directory)!=0)
+                foreach(string child in Directory.EnumerateFileSystemEntries(path))queue.Push(child);
+        }
+        return null;
+    }
+    static async Task RemoveOld(string dir,string[] approved){
+        if(!Old(dir)||!Plain(Path.Combine(dir,"bin")))throw new IOException("Папка изменилась. Выполни поиск ещё раз.");
+        if(Assembly.GetExecutingAssembly().Location.StartsWith(dir+@"\",StringComparison.OrdinalIgnoreCase))
+            throw new IOException("Перенеси RazZapret.exe из старой папки и запусти снова.");
+        if(Environment.CurrentDirectory.StartsWith(dir+@"\",StringComparison.OrdinalIgnoreCase)||
+           String.Equals(Environment.CurrentDirectory,dir,StringComparison.OrdinalIgnoreCase))
+            Environment.CurrentDirectory=root;
+        foreach(string name in new[]{"zapret"}.Concat(driverServices))
+            if(Owns(name,dir)&&!approved.Contains(name))throw new IOException("Список служб изменился. Повтори поиск.");
+        if(approved.Contains("zapret"))await StopService("zapret",dir);
+        foreach(var p in Engines()){
+            using(p){
+                if(!new[]{"winws.exe","winws2.exe"}.Any(n=>String.Equals(EnginePath(p),Path.Combine(dir,"bin",n),StringComparison.OrdinalIgnoreCase)))continue;
+                try{
+                    p.Kill();
+                    if(!await Task.Run(()=>p.WaitForExit(5000)))throw new IOException("Процесс Zapret всё ещё работает.");
+                }catch(InvalidOperationException){if(!p.HasExited)throw;}
+            }
+        }
+        foreach(string name in approved.Where(n=>n!="zapret")){
+            if(Owns(name,dir)&&Engines().Any())
+                throw new IOException("Другая копия Zapret может использовать "+name+". Сначала останови её.");
+            await StopService(name,dir);
+        }
+        Info("Проверяем, освободила ли Windows папку…");
+        string locked=null;
+        for(int i=0;i<8;i++){
+            locked=await Task.Run(()=>LockedItem(dir));
+            if(locked==null)break;
+            await Task.Delay(400);
+        }
+        if(locked!=null)throw new IOException("Windows удерживает "+locked+"\nЗакрой связанные окна и программы. Если файл занят после остановки драйвера, перезагрузи ПК.");
+        foreach(string name in approved){
+            if(Owns(name,dir))await ServiceCommand(name,"delete");
+        }
+        if(!Old(dir))throw new IOException("Папка изменилась. Повтори поиск.");
+        Recycle(dir);
+        if(Directory.Exists(dir))throw new IOException("Windows не переместила папку в корзину.");
+    }
+    static async Task CleanFolder(string dir){
+        var approved=new[]{"zapret"}.Concat(driverServices).Where(n=>Owns(n,dir)).ToArray();
+        string extra=approved.Length==0?"":"\nСлужбы этой копии для остановки и удаления: "+String.Join(", ",approved)+".";
+        bool resume=approved.Any(n=>n!="zapret") && Running()!=null;
+        if(resume)extra+="\nДля выгрузки драйвера текущий профиль будет временно остановлен.";
+        if(!await Ask("Найдена другая копия Zapret",dir+extra+"\n\nОстановить её и переместить всю папку с настройками в корзину?","В корзину"))return;
+        if(resume)Stop();
+        while(Directory.Exists(dir)){
+            Find<TextBlock>("TitleText").Text="Отключаем старую версию";
+            string error=null;
+            try{await RemoveOld(dir,approved);break;}
+            catch(Exception e){error=e.Message;}
+            if(!await Ask("Папка осталась на месте",error+"\n\n"+dir,"Повторить"))break;
+        }
+        if(resume)await Start(opt.profile);
     }
     static IEnumerable<string> Scan(){
         var user=Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         var folders=new List<string>();
-        if(ServiceFolder()!=null)folders.Add(ServiceFolder());
+        foreach(var name in new[]{"zapret"}.Concat(driverServices)){
+            string folder=ServiceFolder(name);
+            if(folder!=null)folders.Add(folder);
+        }
         foreach(var parent in new[]{user,Path.Combine(user,"Downloads"),Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),Path.GetPathRoot(user)}){
             try{folders.AddRange(Directory.GetDirectories(parent,"*zapret*"));}catch(UnauthorizedAccessException){}catch(IOException){}
         }
@@ -313,25 +506,15 @@ class App {
             await Task.Delay(1100);
             var folders=await Task.Run(()=>Scan());
             bar.Value=20;
-            foreach(string dir in folders){
-                bool service=String.Equals(ServiceFolder(),dir,StringComparison.OrdinalIgnoreCase);
-                if(!await Ask("Найдена другая копия Zapret",dir+(service?"\nТакже будет удалена служба zapret.":"")+"\n\nОстановить её и переместить всю папку вместе с настройками в корзину?","В корзину"))continue;
-                if(!Old(dir))continue;
-                if(service&&String.Equals(ServiceFolder(),dir,StringComparison.OrdinalIgnoreCase))await RemoveService();
-                foreach(var p in Engines()){
-                    if(new[]{"winws.exe","winws2.exe"}.Any(n=>String.Equals(EnginePath(p),Path.Combine(dir,"bin",n),StringComparison.OrdinalIgnoreCase))){
-                        p.Kill();p.WaitForExit();
-                    }
-                }
-                Recycle(dir);
-            }
+            foreach(string dir in folders)await CleanFolder(dir);
             bar.Value=35;
             string roaming=Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
             var cache=(from app in new[]{"discord","discordcanary","discordptb"}
                        from sub in new[]{"Cache","Code Cache","GPUCache"}
                        let dir=Path.Combine(roaming,app,sub)
                        where Plain(dir) select dir).ToArray();
-            string summary=folders.Any()?"Проверка старых папок завершена.":"Других папок Zapret не найдено.";
+            string summary=folders.Any()?"Проверено папок: "+folders.Count()+". В корзине: "+folders.Count(d=>!Directory.Exists(d))+".":"Других папок Zapret не найдено.";
+            Info(summary);
             if(cache.Length>0){
                 if(await Ask("Очистить кэш Discord?",summary+"\n\nЗакрой Discord. В корзину отправятся только найденные папки Cache, Code Cache и GPUCache ("+cache.Length+").","Очистить")){
                     foreach(string dir in cache)if(Plain(dir))Recycle(dir);
@@ -373,10 +556,12 @@ class App {
         bool first;
         using(var mutex=new System.Threading.Mutex(true,"RazZapret-01",out first)){
             mutexHandle=mutex;
-            if(!first && !mutex.WaitOne(3000))return;
+            try{if(!first && !mutex.WaitOne(3000))return;}
+            catch(System.Threading.AbandonedMutexException){ /* Previous instance exited unexpectedly. */ }
             try{
                 ServicePointManager.SecurityProtocol=SecurityProtocolType.Tls12;
                 win=(Window)XamlReader.Load(Resource("ui"));
+                WindowSetup();
                 if(args.Contains("--check")){((FrameworkElement)win.Content).Measure(new Size(560,630));return;}
                 Directory.CreateDirectory(root);
                 using(var license=Resource("license"))
@@ -390,16 +575,16 @@ class App {
                 Toggle("AutoUpdate",opt.update,x=>opt.update=x);
                 Toggle("AutoTest",opt.test,x=>opt.test=x);
                 Toggle("AutoClose",opt.close,x=>opt.close=x);
-                win.MouseLeftButtonDown+=delegate{win.DragMove();};
-                win.Closing+=(s,e)=>{e.Cancel=busy&&answer==null&&Find<FrameworkElement>("Setup").Visibility==Visibility.Visible;};
+
+                win.Closing+=(s,e)=>{e.Cancel=busy&&answer==null&&!allowClose;};
                 Find<Button>("CloseBtn").Click+=delegate{win.Close();};
-                Find<Button>("StartBtn").Click+=delegate{Run(()=>Start(opt.profile));};
-                Find<Button>("StopBtn").Click+=delegate{Stop();};
+                Find<Button>("StartBtn").Click+=delegate{Run(async delegate{Info("Запускаем "+opt.profile+"…");await Start(opt.profile);Info("Активен "+opt.profile);});};
+                Find<Button>("StopBtn").Click+=delegate{Run(async delegate{Stop();Info("Zapret остановлен");await Task.Yield();});};
                 Find<Button>("TestBtn").Click+=delegate{Run(Compare);};
                 Find<Button>("UpdateBtn").Click+=delegate{Run(()=>Check(false));};
                 Editor();
-                Btn("Yes").Click+=delegate{answer.TrySetResult(true);};
-                Btn("No").Click+=delegate{answer.TrySetResult(false);};
+                Btn("Yes").Click+=delegate{if(answer!=null)answer.TrySetResult(true);};
+                Btn("No").Click+=delegate{if(answer!=null)answer.TrySetResult(false);};
                 Btn("Clean").Click+=delegate{Run(()=>Setup(!opt.ready));};
                 Find<Button>("Settings").Click+=delegate{Run(async delegate{
                     var p=Process.Start(new ProcessStartInfo("cmd.exe","/d /c service.bat"){WorkingDirectory=data});
