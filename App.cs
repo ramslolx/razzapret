@@ -14,7 +14,7 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Web.Script.Serialization;
 using System.Collections.Generic;
-[assembly: AssemblyVersion("0.3.1.0")]
+[assembly: AssemblyVersion("0.3.2.0")]
 class App {
     static string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"RazZapret");
     static string data = Path.Combine(root,"engine");
@@ -196,7 +196,7 @@ class App {
     static async Task<int> Probe(string url){
         try{
             var req=(HttpWebRequest)WebRequest.Create(url);
-            req.UserAgent="RazZapret/0.3.1";
+            req.UserAgent="RazZapret/0.3.2";
             req.KeepAlive=false;
             req.AllowAutoRedirect=false;
             var task=req.GetResponseAsync();
@@ -316,7 +316,7 @@ class App {
     static async Task<bool> Update(bool install,bool launcher){
         string repo=launcher?"ramslolx/razzapret":"Flowseal/zapret-discord-youtube";
         using(var web=new Client()){
-            web.Headers["User-Agent"]="RazZapret/0.3.1";
+            web.Headers["User-Agent"]="RazZapret/0.3.2";
             string url="https://api.github.com/repos/"+repo+"/releases/latest";
             string raw=null;
             try{raw=await Task.Run(()=>web.DownloadString(url));}
@@ -326,12 +326,12 @@ class App {
             if(raw==null){
                 Info("Ждём сеть и повторяем запрос к GitHub…");
                 await Task.Delay(2500);
-                web.Headers["User-Agent"]="RazZapret/0.3.1";
+                web.Headers["User-Agent"]="RazZapret/0.3.2";
                 raw=await Task.Run(()=>web.DownloadString(url));
             }
             var release=json.Deserialize<Release>(raw);
             string version=release.tag_name.TrimStart('v');
-            if(new Version(version)<=new Version(launcher?"0.3.1":opt.version)) return false;
+            if(new Version(version)<=new Version(launcher?"0.3.2":opt.version)) return false;
             if(!install)return true;
             Btn("UpdateBtn").Content="Обновляем…";
             var asset=release.assets.Single(a=>launcher?a.name=="RazZapret.exe":a.name.EndsWith(".zip"));
@@ -649,8 +649,40 @@ class App {
         return !String.IsNullOrWhiteSpace(path)&&System.Text.RegularExpressions.Regex.IsMatch(path,@"^[a-zA-Z]:\\")&&
             String.Equals(Path.GetExtension(path),".exe",StringComparison.OrdinalIgnoreCase)&&File.Exists(path);
     }
+    const string Phasmo="steam://rungameid/739630";
+    static bool SteamGame(string path){
+        return System.Text.RegularExpressions.Regex.IsMatch(path??"",@"\Asteam://rungameid/[1-9][0-9]{0,18}\z");
+    }
+    static string AppName(string path){
+        if(path==Phasmo)return "Phasmophobia";
+        return SteamGame(path)?"Steam · "+path.Substring(path.LastIndexOf('/')+1):Path.GetFileNameWithoutExtension(path);
+    }
+    static string ResolveApp(string path){
+        if(!System.Text.RegularExpressions.Regex.IsMatch(path,@"^[a-zA-Z]:\\")||!File.Exists(path))
+            throw new IOException("Выбери файл на этом компьютере.");
+        if(path.EndsWith(".url",StringComparison.OrdinalIgnoreCase)){
+            if(new FileInfo(path).Length>65536)throw new IOException("Слишком большой ярлык.");
+            foreach(string line in File.ReadLines(path)){
+                if(!line.StartsWith("URL=",StringComparison.OrdinalIgnoreCase))continue;
+                string uri=line.Substring(4).Trim().ToLowerInvariant();
+                if(SteamGame(uri))return uri;
+                break;
+            }
+            throw new IOException("Поддерживаются только ярлыки игр Steam с адресом steam://rungameid/номер.");
+        }
+        if(path.EndsWith(".lnk",StringComparison.OrdinalIgnoreCase)){
+            dynamic shell=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell",true));
+            dynamic link=shell.CreateShortcut(path);
+            if(!String.IsNullOrWhiteSpace((string)link.Arguments))
+                throw new IOException("Ярлык содержит параметры. Выбери EXE самой программы или ярлык игры Steam (.url).");
+            path=(string)link.TargetPath;
+        }
+        if(!LocalExe(path))throw new IOException("Не найден локальный EXE. Выбери файл программы в папке установки.");
+        return path;
+    }
     static void LaunchShortcut(string path){
-        if(!LocalExe(path))throw new IOException("Файл не найден. Удали ярлык и выбери EXE заново.");
+        bool game=SteamGame(path);
+        if(!game&&!LocalExe(path))throw new IOException("Файл не найден. Удали ярлык и выбери EXE заново.");
         // Use the desktop shell so applications do not inherit the administrator token of the launcher.
         dynamic shell=Activator.CreateInstance(Type.GetTypeFromProgID("Shell.Application",true));
         dynamic windows=shell.Windows();
@@ -658,11 +690,12 @@ class App {
         int handle;
         dynamic desktop=windows.FindWindowSW(ref location,ref empty,8,out handle,1);
         if(desktop==null)throw new IOException("Открой Проводник и повтори запуск.");
-        desktop.Document.Application.ShellExecute(path,"",Path.GetDirectoryName(path),"open",1);
+        desktop.Document.Application.ShellExecute(path,"",game?"":Path.GetDirectoryName(path),"open",1);
     }
     static string[] AppHosts(string path){
         string[] saved;
         if(opt.appDomains.TryGetValue(path,out saved))return saved;
+        if(SteamGame(path))return new string[0];
         string exe=Path.GetFileNameWithoutExtension(path).ToLowerInvariant();
         if(exe.StartsWith("discord"))return sets[0].Skip(1).ToArray();
         if(exe.StartsWith("steam"))return sets[3].Skip(1).ToArray();
@@ -675,7 +708,7 @@ class App {
         var hosts=AppHosts(path);
         string text=Microsoft.VisualBasic.Interaction.InputBox(
             "Укажи домены через пробел или запятую. Режим применяется ко всем программам, которые используют эти сайты.",
-            Path.GetFileName(path)+" · Домены",String.Join(" ",hosts));
+            AppName(path)+" · Домены",String.Join(" ",hosts));
         if(String.IsNullOrWhiteSpace(text))return;
         var domains=new List<string>();
         foreach(var token in System.Text.RegularExpressions.Regex.Split(text.Trim(),@"[\s,;]+")){
@@ -691,6 +724,7 @@ class App {
     static void DrawApps(){
         var list=Find<StackPanel>("Apps");
         list.Children.Clear();
+        if(opt.shortcuts.Count==0)list.Children.Add(Label("Здесь появятся твои приложения и игры."));
         foreach(string path in opt.shortcuts){
             var row=new DockPanel{Margin=new Thickness(0,2,0,2)};
             var remove=Choice("×",false,0);
@@ -702,25 +736,32 @@ class App {
             var start=Choice("Запустить",false,1);
             start.Click+=delegate{try{LaunchShortcut(path);}catch(Exception e){MessageBox.Show(win,e.Message,"RazZapret");}};
             foreach(var button in new[]{remove,start}){DockPanel.SetDock(button,Dock.Right);row.Children.Add(button);}
-            var title=Label(Path.GetFileNameWithoutExtension(path));
+            var title=Label(AppName(path));
+            title.FontWeight=FontWeights.SemiBold;
             title.TextTrimming=TextTrimming.CharacterEllipsis;
             title.ToolTip=path;
-            row.Children.Add(title);
+            var details=new StackPanel{VerticalAlignment=VerticalAlignment.Center};
+            details.Children.Add(title);
+            var count=AppHosts(path).Length;
+            var hint=Label((SteamGame(path)?"Steam":"EXE")+(count==0?"  ·  Только запуск":"  ·  Доменов: "+count));
+            hint.Foreground=Paint("#B0B0BD");hint.FontSize=12;
+            details.Children.Add(hint);
+            row.Children.Add(details);
             list.Children.Add(row);
             if(opt.removed)continue;
             var domains=AppHosts(path);
-            var actions=new StackPanel{Orientation=Orientation.Horizontal,Margin=new Thickness(0,0,0,6)};
+            var actions=new WrapPanel{Margin=new Thickness(0,4,0,12)};
             var edit=Choice("Домены",false,0);
             edit.ToolTip=domains.Length==0?"Указать сайты":String.Join(", ",domains);
             edit.Click+=delegate{try{ConfigureApp(path);}catch(Exception e){MessageBox.Show(win,e.Message);}};
             actions.Children.Add(edit);
+            if(domains.Length==0){list.Children.Add(actions);continue;}
             for(int i=0;i<3;i++){
                 int mode=i-1;
                 bool selected=domains.Length>0&&domains.All(host=>mode<0?
                     !rules[0].Contains(host)&&!rules[1].Contains(host):rules[mode].Contains(host));
                 var choice=Choice(modes[i],selected,i);
                 choice.Click+=delegate{
-                    if(domains.Length==0){try{ConfigureApp(path);}catch(Exception e){MessageBox.Show(win,e.Message);}return;}
                     Assign(domains,mode);
                     DrawRules();
                     Find<TextBlock>("RuleHelp").Text="Режим выбран. Нажми «Сохранить правила».";
@@ -731,13 +772,16 @@ class App {
         }
     }
     static void AddShortcut(){
-        var dialog=new Microsoft.Win32.OpenFileDialog{Title="Выбери программу",Filter="Приложения Windows (*.exe)|*.exe",CheckFileExists=true};
-        if(dialog.ShowDialog(win)!=true)return;
-        var path=dialog.FileName;
-        if(!LocalExe(path)){MessageBox.Show(win,"Выбери EXE на этом компьютере.");return;}
+        var dialog=new Microsoft.Win32.OpenFileDialog{Title="Добавить программу или игру Steam",Filter="Программы и ярлыки|*.exe;*.url;*.lnk|Игры Steam|*.url|Программы|*.exe",DereferenceLinks=false,CheckFileExists=true};
+        if(dialog.ShowDialog(win)==true)RegisterApp(ResolveApp(dialog.FileName));
+    }
+    static void RegisterApp(string path){
+        if(AppName(path).Equals("Phasmophobia",StringComparison.OrdinalIgnoreCase)&&opt.shortcuts.Any(p=>AppName(p).Equals("Phasmophobia",StringComparison.OrdinalIgnoreCase))){
+            MessageBox.Show(win,"Phasmophobia уже есть в списке.");return;
+        }
         if(opt.shortcuts.Contains(path,StringComparer.OrdinalIgnoreCase)){MessageBox.Show(win,"Этот ярлык уже добавлен.");return;}
-        opt.shortcuts.Add(path);
-        try{Save();DrawApps();}catch(Exception e){opt.shortcuts.Remove(path);MessageBox.Show(win,e.Message);}
+        opt.shortcuts.Insert(0,path);
+        try{Save();DrawApps();Find<ScrollViewer>("AppsScroll").ScrollToTop();}catch(Exception e){opt.shortcuts.Remove(path);MessageBox.Show(win,e.Message);}
     }
     static void ScrollSetup(){
         var view=Find<ScrollViewer>("Viewport");
@@ -905,6 +949,7 @@ class App {
         };
     }
     static void Editor(){
+        Btn("AddPhasmo").Click+=delegate{RegisterApp(Phasmo);};
         Btn("AddApp").Click+=delegate{try{AddShortcut();}catch(Exception e){MessageBox.Show(win,e.Message);}};
         var address=Find<TextBox>("Address");
         address.TextChanged+=delegate{Find<TextBlock>("Hint").Visibility=address.Text.Length==0?Visibility.Visible:Visibility.Collapsed;};

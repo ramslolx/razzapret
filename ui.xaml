@@ -80,7 +80,7 @@
         <Button DockPanel.Dock="Right" Name="MaxBtn" Content="□" Padding="12,6" ToolTip="Развернуть или восстановить"/>
         <Button DockPanel.Dock="Right" Name="MinBtn" Content="─" Padding="11,6" ToolTip="Свернуть"/>
         <Image Name="Mark" Width="40" Height="40" Margin="5,0,10,0"/>
-        <TextBlock VerticalAlignment="Center" FontWeight="SemiBold" FontSize="21">RazZapret <Run Foreground="#A1A1AC" FontSize="13">  0.3.1</Run></TextBlock>
+        <TextBlock VerticalAlignment="Center" FontWeight="SemiBold" FontSize="21">RazZapret <Run Foreground="#A1A1AC" FontSize="13">  0.3.2</Run></TextBlock>
     </DockPanel>
     <ScrollViewer Name="Viewport" PanningMode="VerticalOnly" CanContentScroll="False" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
     <Grid Name="Body" Margin="4,4,4,6" MaxWidth="1250" VerticalAlignment="Center">
@@ -147,12 +147,17 @@
         </Grid>
 <StackPanel Name="Rules" MaxWidth="760" Visibility="Collapsed" Margin="4">
     <TextBlock FontSize="26" FontWeight="SemiBold" Margin="3,0">Сайты и приложения</TextBlock>
-    <DockPanel Margin="4,12,4,0">
-        <Button Name="AddApp" DockPanel.Dock="Right" Content="＋ Добавить приложение" Foreground="#52E4A1"/>
-        <TextBlock Text="Мои ярлыки" FontWeight="SemiBold" FontSize="18" VerticalAlignment="Center"/>
-    </DockPanel>
-    <TextBlock TextWrapping="Wrap" Margin="4,4,4,6" Foreground="#A9A9B6">Нажми «Домены» у приложения, выбери режим и сохрани правила. Они действуют во всех программах.</TextBlock>
-    <ScrollViewer MaxHeight="125" VerticalScrollBarVisibility="Auto"><StackPanel Name="Apps"/></ScrollViewer>
+    <Border CornerRadius="16" Background="#151518" Padding="12" Margin="0,12,0,4">
+      <StackPanel>
+        <TextBlock Text="Приложения и игры" FontWeight="SemiBold" FontSize="18" Margin="4,0,0,6"/>
+        <UniformGrid Columns="2">
+          <Button Name="AddApp" Content="＋ EXE или ярлык" Foreground="#52E4A1" ToolTip="Выбери EXE, простой ярлык Windows или URL игры Steam"/>
+          <Button Name="AddPhasmo" Content="＋ Phasmophobia" Foreground="#93CEFF" ToolTip="Добавить запуск через Steam. Для игры нужен установленный Steam."/>
+        </UniformGrid>
+        <TextBlock TextWrapping="Wrap" Margin="4,6,4,10" Foreground="#B0B0BD">Ярлык запускает приложение. Правила общие для всех программ и работают только с доменами. Прямые подключения по IP, например в Telegram и играх, могут не измениться.</TextBlock>
+        <ScrollViewer Name="AppsScroll" MaxHeight="210" VerticalScrollBarVisibility="Auto"><StackPanel Name="Apps"/></ScrollViewer>
+      </StackPanel>
+    </Border>
     <StackPanel Name="NetworkRules">
     <TextBlock FontSize="18" FontWeight="SemiBold" Margin="4,12,0,0">Правила сайтов</TextBlock>
     <TextBlock TextWrapping="Wrap" Foreground="#A9A9B6" Margin="4,4,0,14">Выбери режим для доменов приложения. Он действует во всех программах.</TextBlock>
