@@ -80,7 +80,7 @@ class Launcher:
     def __init__(self, window):
         self.window = window
         self.process = None
-        window.title("RazZapret 0.1.3")
+        window.title("RazZapret 0.1.4")
         window.configure(bg=BG)
         window.minsize(510, 520)
         window.protocol("WM_DELETE_WINDOW", self.close)
@@ -100,7 +100,7 @@ class Launcher:
             widget.pack(fill="x", pady=5)
             return widget
 
-        label("RazZapret    0.1.3", 23)
+        label("RazZapret    0.1.4", 23)
         label("", 13, GREEN).configure(textvariable=self.status)
         label("В настройках приложения выбери SOCKS5, адрес 127.0.0.1\nи порт ниже. Включи DNS через прокси.", 11, MUTED)
         line = tk.Frame(main, bg=BG)
