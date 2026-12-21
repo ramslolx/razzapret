@@ -80,7 +80,7 @@
         <Button DockPanel.Dock="Right" Name="MaxBtn" Content="□" Padding="12,6" ToolTip="Развернуть или восстановить"/>
         <Button DockPanel.Dock="Right" Name="MinBtn" Content="─" Padding="11,6" ToolTip="Свернуть"/>
         <Image Name="Mark" Width="40" Height="40" Margin="5,0,10,0"/>
-        <TextBlock VerticalAlignment="Center" FontWeight="SemiBold" FontSize="21">RazZapret <Run Foreground="#A1A1AC" FontSize="13">  0.1.3</Run></TextBlock>
+        <TextBlock VerticalAlignment="Center" FontWeight="SemiBold" FontSize="21">RazZapret <Run Foreground="#A1A1AC" FontSize="13">  0.1.4</Run></TextBlock>
     </DockPanel>
     <ScrollViewer Name="Viewport" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
     <Grid Name="Body" Margin="4,4,4,6" MaxWidth="1250" VerticalAlignment="Center">
@@ -109,6 +109,7 @@
                     </StackPanel>
                 </Border>
                 <UniformGrid Columns="2" Margin="0,9,0,4"><Button Name="Sites" Content="Сайты и приложения"/><Button Name="Settings" Content="Меню Zapret ↗"/></UniformGrid>
+                <Button Name="Stay" Visibility="Collapsed" Background="#18362B" Foreground="#7FFABE"/>
                 <TextBlock Name="Info" TextWrapping="Wrap" Foreground="#B8B8BF" Margin="6,5,6,9" TextAlignment="Center"/>
             </StackPanel>
             <StackPanel Grid.Row="1" Name="Preferences" Margin="4" VerticalAlignment="Center">
@@ -117,10 +118,11 @@
                         <CheckBox Name="AutoStart" Content="Запускать Zapret при открытии"/>
                         <CheckBox Name="AutoUpdate" Content="Обновлять обе программы автоматически"/>
                         <CheckBox Name="AutoTest" Content="Сравнивать профили раз в 7 дней"/>
-                        <CheckBox Name="AutoClose" Content="Закрывать окно после запуска"/>
+                        <CheckBox Name="AutoClose" Content="Закрывать окно через 8 секунд"/>
                     </StackPanel>
                 </Border>
-                <UniformGrid Columns="2" Margin="0,8,0,0"><Button Name="Clean" Content="Старые версии и кэш"/><Button Name="UpdateBtn" Content="Проверить обновления"/></UniformGrid>
+                <Button Name="Shortcut" Content="Создать ярлык на рабочем столе" Margin="4,12,4,0"/>
+                <UniformGrid Columns="2" Margin="0,4,0,0"><Button Name="Clean" Content="Старые версии и кэш"/><Button Name="UpdateBtn" Content="Проверить обновления"/></UniformGrid>
             </StackPanel>
         </Grid>
 <StackPanel Name="Rules" MaxWidth="760" Visibility="Collapsed" Margin="4">
