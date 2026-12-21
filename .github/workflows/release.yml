@@ -15,6 +15,9 @@ jobs:
       - run: |
           ./build.ps1
           Copy-Item ../RazZapret.exe ./RazZapret.exe
+      - name: Check shortcut, close countdown and console visibility
+        shell: powershell
+        run: ./windows-smoke.ps1
       - uses: actions/upload-artifact@v4
         with:
           name: Windows-x64
@@ -31,8 +34,8 @@ jobs:
         with:
           path: packages
           merge-multiple: true
-      - name: Publish RazZapret 0.1.3
+      - name: Publish RazZapret 0.1.4
         run: |
-          gh release create v0.1.3 packages/RazZapret.exe packages/RazZapret-Linux-x64.tar.gz packages/RazZapret-macOS-arm64.zip --target "$GITHUB_SHA" --title "RazZapret 0.1.3" --notes-file README.md --latest
+          gh release create v0.1.4 packages/RazZapret.exe packages/RazZapret-Linux-x64.tar.gz packages/RazZapret-macOS-arm64.zip --target "$GITHUB_SHA" --title "RazZapret 0.1.4" --notes-file README.md --latest
         env:
           GH_TOKEN: ${{ github.token }}
