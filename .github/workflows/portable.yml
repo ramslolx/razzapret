@@ -34,6 +34,8 @@ jobs:
             cc -std=gnu99 -Os -Wno-address-of-packed-member -Iepoll-shim/include -Imacos -o tpws *.c epoll-shim/src/*.c -lz -lpthread
             codesign --force --sign - tpws
           else
+            sudo apt-get update -qq
+            sudo apt-get install -y libcap-dev
             make
           fi
           cp tpws ../../tpws
