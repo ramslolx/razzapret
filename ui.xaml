@@ -1,26 +1,55 @@
-<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Title="RazZapret" Width="560" Height="630" WindowStyle="None" AllowsTransparency="True" Background="Transparent" WindowStartupLocation="CenterScreen" ResizeMode="NoResize" FontFamily="Segoe UI" Foreground="White" FontSize="14">
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Title="RazZapret" Width="560" Height="690" WindowStyle="None" AllowsTransparency="True" Background="Transparent" WindowStartupLocation="CenterScreen" ResizeMode="NoResize" FontFamily="Segoe UI" Foreground="White" FontSize="14">
 <Window.Resources>
-<Style TargetType="Button"><Setter Property="Foreground" Value="White"/><Setter Property="Background" Value="#22FFFFFF"/><Setter Property="Margin" Value="3"/><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button"><Border Name="panel" Background="{TemplateBinding Background}" CornerRadius="11" BorderThickness="1" BorderBrush="#50FFFFFF" Padding="13,9"><ContentPresenter HorizontalAlignment="Center"/></Border><ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="panel" Property="Opacity" Value=".72"/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style>
+<Style TargetType="Button"><Setter Property="Foreground" Value="White"/><Setter Property="Background" Value="#19191C"/><Setter Property="Margin" Value="3"/><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button"><Border Name="panel" Background="{TemplateBinding Background}" CornerRadius="11" BorderThickness="1" BorderBrush="#303034" Padding="13,9"><ContentPresenter HorizontalAlignment="Center"/></Border><ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="panel" Property="Opacity" Value=".72"/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style>
 <Style TargetType="CheckBox"><Setter Property="Foreground" Value="White"/><Setter Property="Margin" Value="5,7"/></Style>
+<Style TargetType="TextBox"><Setter Property="Background" Value="#151517"/><Setter Property="Foreground" Value="White"/><Setter Property="CaretBrush" Value="White"/><Setter Property="BorderBrush" Value="#353538"/><Setter Property="Padding" Value="10"/><Setter Property="Margin" Value="0,6,0,14"/><Setter Property="Height" Value="74"/><Setter Property="AcceptsReturn" Value="True"/><Setter Property="VerticalScrollBarVisibility" Value="Auto"/></Style>
+<Style TargetType="ProgressBar"><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ProgressBar"><Grid Name="PART_Track" Background="#232326"><Border Name="PART_Indicator" Background="#B1FA76" HorizontalAlignment="Left" CornerRadius="2"/></Grid></ControlTemplate></Setter.Value></Setter></Style>
 </Window.Resources>
-<Border CornerRadius="20" Padding="24" BorderThickness="1" BorderBrush="#98FFFFFF">
-<Border.Background><LinearGradientBrush EndPoint="1,1"><GradientStop Color="#112038"/><GradientStop Color="#315C79" Offset=".39"/><GradientStop Color="#312C54" Offset=".77"/><GradientStop Color="#171C32" Offset="1"/></LinearGradientBrush></Border.Background>
+<Border CornerRadius="22" Background="#080809" BorderBrush="#303033" BorderThickness="1" Padding="24,18">
+<Grid>
+<Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
+<DockPanel Margin="0,0,0,12">
+<Button DockPanel.Dock="Right" Name="CloseBtn" Content="✕"/>
+<TextBlock VerticalAlignment="Center" FontWeight="SemiBold" FontSize="23"><Run Foreground="#B1FA76">◈  </Run>RazZapret <Run Foreground="#AAAAAF" FontSize="13">  0.1.1</Run></TextBlock>
+</DockPanel>
+<StackPanel Grid.Row="1" Name="Home" Visibility="Collapsed">
+<Border Background="#121214" Padding="16" CornerRadius="16">
 <StackPanel>
-<DockPanel><Button DockPanel.Dock="Right" Name="CloseBtn" Content="✕"/><TextBlock FontWeight="SemiBold" FontSize="26">RazZapret <Run FontSize="13" Foreground="#A7E9FF">v0.1</Run></TextBlock></DockPanel>
-<TextBlock Name="VersionLabel" Foreground="#C3EDFF" Margin="4,0,0,15"/>
-<Border CornerRadius="16" Background="#16FFFFFF" BorderBrush="#48FFFFFF" BorderThickness="1" Padding="15">
-<StackPanel>
-<TextBlock Name="Status" FontSize="20" Margin="3,0,0,10"/>
-<ComboBox Name="Profile" Padding="8"/>
-<UniformGrid Columns="3" Margin="0,9,0,0"><Button Name="StartBtn" Background="#007F86" Content="Запустить"/><Button Name="StopBtn" Content="Остановить"/><Button Name="TestBtn" Content="Сравнить BAT"/></UniformGrid>
+<TextBlock Name="VersionLabel" Foreground="#ADADB3" HorizontalAlignment="Center"/>
+<TextBlock Name="Status" FontSize="23" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,5,0,12"/>
+<UniformGrid Columns="2"><Button Name="StartBtn" Background="#B1FA76" Foreground="Black" Content="▶   Запустить"/><Button Name="StopBtn" Content="■   Остановить"/></UniformGrid>
+<DockPanel Margin="0,5,0,0"><Button DockPanel.Dock="Right" Name="TestBtn" Content="Сравнить BAT"/><Button Name="Choose" Content="Профиль"/></DockPanel>
+<ComboBox Name="Profile" Visibility="Collapsed"/>
 </StackPanel></Border>
-<UniformGrid Columns="2" Margin="0,10"><Button Name="Sites" Content="Сайты и приложения"/><Button Name="Settings" Content="Меню Zapret ↗"/></UniformGrid>
+<UniformGrid Columns="2" Margin="0,9,0,5"><Button Name="Sites" Content="Сайты и приложения"/><Button Name="Settings" Content="Меню Zapret ↗"/></UniformGrid>
 <CheckBox Name="AutoStart" Content="Запускать Zapret при открытии лаунчера"/>
 <CheckBox Name="AutoUpdate" Content="Автоматически обновлять обе программы"/>
 <CheckBox Name="AutoTest" Content="Сравнивать профили раз в 7 дней при запуске"/>
 <CheckBox Name="AutoClose" Content="Закрывать окно после успешного запуска"/>
-<Button Name="UpdateBtn" Content="Проверить и установить обновления" Margin="3,15,3,7"/>
-<TextBlock Name="Info" TextWrapping="Wrap" Foreground="#D4F5FF" Margin="5" MaxHeight="57"/>
-</StackPanel></Border></Window>
 
-
+<UniformGrid Columns="2" Margin="0,7"><Button Name="Clean" Content="Старые версии и кэш"/><Button Name="UpdateBtn" Content="Установить обновления"/></UniformGrid>
+<TextBlock Name="Info" TextWrapping="Wrap" Foreground="#B8B8BF" Margin="5" MaxHeight="76"/>
+</StackPanel>
+<StackPanel Name="Rules" Grid.Row="1" Visibility="Collapsed">
+<TextBlock FontSize="24" FontWeight="SemiBold">Сайты и приложения</TextBlock>
+<TextBlock Foreground="#ADADB3" Margin="0,6,0,12">Выбери набор доменов, затем добавь его в нужный список.</TextBlock>
+<UniformGrid Columns="3" Name="Groups"/>
+<UniformGrid Columns="2" Margin="0,3,0,12"><Button Name="Include" Content="＋ Через Zapret"/><Button Name="Exclude" Content="− В исключения"/></UniformGrid>
+<TextBlock>Через Zapret · один домен в строке</TextBlock><TextBox Name="Domains"/>
+<TextBlock>Исключённые домены</TextBlock><TextBox Name="Exceptions"/>
+<TextBlock>Исключённые IP и подсети</TextBlock><TextBox Name="Ips"/>
+<UniformGrid Columns="2"><Button Name="Back" Content="Отмена"/><Button Name="Apply" Content="Применить" Background="#B1FA76" Foreground="Black"/></UniformGrid>
+</StackPanel>
+<DockPanel Name="Picker" Grid.Row="1" Visibility="Collapsed"><Button Name="CancelPick" DockPanel.Dock="Bottom" Content="Назад"/><ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel Name="Choices"/></ScrollViewer></DockPanel>
+<StackPanel Name="Setup" Grid.Row="1" VerticalAlignment="Center">
+<Grid Width="124" Height="124">
+<Ellipse Stroke="#202522" StrokeThickness="4"/>
+<Ellipse Stroke="#B1FA76" StrokeThickness="4" StrokeDashArray="18 77" RenderTransformOrigin=".5,.5"><Ellipse.RenderTransform><RotateTransform/></Ellipse.RenderTransform>
+<Ellipse.Triggers><EventTrigger RoutedEvent="Loaded"><BeginStoryboard><Storyboard><DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(RotateTransform.Angle)" From="0" To="360" Duration="0:0:2" RepeatBehavior="Forever"/></Storyboard></BeginStoryboard></EventTrigger></Ellipse.Triggers></Ellipse>
+<TextBlock FontSize="44" Foreground="#B1FA76" HorizontalAlignment="Center" VerticalAlignment="Center">◈</TextBlock></Grid>
+<TextBlock Name="TitleText" Text="Ищем Zapret на компьютере" TextAlignment="Center" FontWeight="SemiBold" FontSize="24" Margin="0,28,0,10"/>
+<TextBlock Name="Detail" TextWrapping="Wrap" TextAlignment="Center" Foreground="#C3C3CA" Margin="10,0,10,20"/>
+<ProgressBar Name="Progress" Height="4" Margin="35,0"/>
+<UniformGrid Columns="2" Name="Answers" Margin="0,25" Visibility="Collapsed"><Button Name="No" Content="Пропустить"/><Button Name="Yes" Background="#B1FA76" Foreground="Black"/></UniformGrid>
+</StackPanel>
+</Grid></Border></Window>
