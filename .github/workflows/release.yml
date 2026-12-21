@@ -4,15 +4,33 @@ on:
     branches: [main]
     paths: ['.github/workflows/release.yml']
 permissions:
-  contents: write
+  contents: read
 jobs:
-  build:
+  portable:
+    uses: ./.github/workflows/portable.yml
+  windows:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - run: ./build.ps1
-      - run: gh release create v0.1.2 ../RazZapret.exe --target "$env:GITHUB_SHA" --generate-notes
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Windows-x64
+          path: ../RazZapret.exe
+          if-no-files-found: error
+  release:
+    needs: [windows, portable]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: packages
+          merge-multiple: true
+      - name: Publish RazZapret 0.1.3
+        run: |
+          gh release create v0.1.3 packages/RazZapret.exe packages/RazZapret-Linux-x64.tar.gz packages/RazZapret-macOS-arm64.zip --target "$GITHUB_SHA" --title "RazZapret 0.1.3" --notes-file README.md --latest
         env:
           GH_TOKEN: ${{ github.token }}
-
-
