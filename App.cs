@@ -14,7 +14,7 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Web.Script.Serialization;
 using System.Collections.Generic;
-[assembly: AssemblyVersion("0.2.0.0")]
+[assembly: AssemblyVersion("0.2.1.0")]
 class App {
     static string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"RazZapret");
     static string data = Path.Combine(root,"engine");
@@ -22,6 +22,8 @@ class App {
     static JavaScriptSerializer json = new JavaScriptSerializer();
     public class Options {
         public string profile="general.bat", version="2.0.0";
+        public List<string> shortcuts=new List<string>();
+        public bool removed=false;
         public bool githubInitialized=false;
         public bool ready=false, shortcutAsked=false;
         public bool launch=true, update=false, test=true, close=false;
@@ -54,15 +56,49 @@ class App {
     }
     static int lastScore;
     static bool comparing;
+    static int displayed=-1;
+    static void AnimatePlanet(bool moving){
+        if(!moving){
+            foreach(var id in new[]{"Planet","Sphere","Halo"})Find<FrameworkElement>(id).RenderTransform=Transform.Identity;
+            foreach(var id in new[]{"Band","FrontBand"})Find<Grid>(id).RenderTransform=new RotateTransform(-22);
+            foreach(var id in new[]{"Orbit","Orbit2","FrontOrbit","FrontOrbit2"})
+                Find<System.Windows.Shapes.Ellipse>(id).BeginAnimation(System.Windows.Shapes.Shape.StrokeDashOffsetProperty,null);
+            return;
+        }
+        var drift=new TranslateTransform();
+        Find<Grid>("Planet").RenderTransform=drift;
+        drift.BeginAnimation(TranslateTransform.YProperty,new DoubleAnimation(-4,4,TimeSpan.FromSeconds(2.2)){
+            AutoReverse=true,RepeatBehavior=RepeatBehavior.Forever,EasingFunction=new SineEase{EasingMode=EasingMode.EaseInOut}});
+        Pulse(Find<Grid>("Sphere"),.94,1.04);
+        Pulse(Find<FrameworkElement>("Halo"),.80,1);
+        var tilt=new RotateTransform(-22);
+        foreach(var layer in new[]{"Band","FrontBand"})Find<Grid>(layer).RenderTransform=tilt;
+        tilt.BeginAnimation(RotateTransform.AngleProperty,new DoubleAnimation(-29,-12,TimeSpan.FromSeconds(3.6)){
+            AutoReverse=true,RepeatBehavior=RepeatBehavior.Forever,EasingFunction=new SineEase{EasingMode=EasingMode.EaseInOut}});
+        foreach(var id in new[]{"Orbit","Orbit2","FrontOrbit","FrontOrbit2"}){
+            var ring=Find<System.Windows.Shapes.Ellipse>(id);
+            bool inner=id.EndsWith("2");
+            ring.BeginAnimation(System.Windows.Shapes.Shape.StrokeDashOffsetProperty,
+                new DoubleAnimation(0,inner?60:-52,TimeSpan.FromSeconds(inner?2.1:1.55)){RepeatBehavior=RepeatBehavior.Forever});
+        }
+    }
     static void Status(){
         bool active=Running()!=null;
-        Find<TextBlock>("Status").Text=comparing?"Проверка BAT":active?"Zapret работает":"Остановлен";
+        int state=comparing?2:active?1:0;
+        Find<TextBlock>("VersionLabel").Text=opt.removed?"Лаунчер сохранён":"Zapret  "+opt.version;
+        if(displayed==state)return;
+        displayed=state;
+        AnimatePlanet(state!=0);
+        Find<TextBlock>("Status").Text=opt.removed?"Zapret удалён":comparing?"Проверка BAT":active?"Zapret работает":"Остановлен";
         var color=comparing?Color.FromRgb(255,201,60):active?Color.FromRgb(57,233,151):Color.FromRgb(255,67,86);
-        Find<System.Windows.Shapes.Ellipse>("Light").Fill=new SolidColorBrush(color);
+        var tint=new SolidColorBrush(color);
+        if(state==0)tint.BeginAnimation(SolidColorBrush.ColorProperty,new ColorAnimation(color,Color.FromRgb(212,49,71),TimeSpan.FromSeconds(2.2)){
+            AutoReverse=true,RepeatBehavior=RepeatBehavior.Forever,EasingFunction=new SineEase{EasingMode=EasingMode.EaseInOut}});
+        Find<System.Windows.Shapes.Ellipse>("Light").Fill=tint;
         Find<System.Windows.Shapes.Ellipse>("Halo").Fill=new RadialGradientBrush(color,Color.FromArgb(0,color.R,color.G,color.B));
         foreach(var id in new[]{"Orbit","Orbit2","FrontOrbit","FrontOrbit2"})
-            Find<System.Windows.Shapes.Ellipse>(id).Stroke=new SolidColorBrush(color);
-        Find<TextBlock>("VersionLabel").Text="Zapret  "+opt.version;
+            Find<System.Windows.Shapes.Ellipse>(id).Stroke=tint;
+
     }
     static void Stop(){
         var p=Running();
@@ -227,7 +263,7 @@ class App {
     static async Task<bool> Update(bool install,bool launcher){
         string repo=launcher?"ramslolx/razzapret":"Flowseal/zapret-discord-youtube";
         using(var web=new Client()){
-            web.Headers["User-Agent"]="RazZapret/0.2.0";
+            web.Headers["User-Agent"]="RazZapret/0.2.1";
             string url="https://api.github.com/repos/"+repo+"/releases/latest";
             string raw=null;
             try{raw=await Task.Run(()=>web.DownloadString(url));}
@@ -237,12 +273,12 @@ class App {
             if(raw==null){
                 Info("Ждём сеть и повторяем запрос к GitHub…");
                 await Task.Delay(2500);
-                web.Headers["User-Agent"]="RazZapret/0.2.0";
+                web.Headers["User-Agent"]="RazZapret/0.2.1";
                 raw=await Task.Run(()=>web.DownloadString(url));
             }
             var release=json.Deserialize<Release>(raw);
             string version=release.tag_name.TrimStart('v');
-            if(new Version(version)<=new Version(launcher?"0.2.0":opt.version)) return false;
+            if(new Version(version)<=new Version(launcher?"0.2.1":opt.version)) return false;
             if(!install)return true;
             Btn("UpdateBtn").Content="Обновляем…";
             var asset=release.assets.Single(a=>launcher?a.name=="RazZapret.exe":a.name.EndsWith(".zip"));
@@ -284,6 +320,7 @@ class App {
         Btn("UpdateBtn").Content="Проверяем…";
         bool pending=false;
         foreach(bool launcher in new[]{false,true}){
+            if(opt.removed&&!launcher)continue;
             string title=launcher?"RazZapret":"Zapret";
             Info("Проверяем "+title+"…");
             try{
@@ -385,22 +422,6 @@ class App {
         scale.BeginAnimation(ScaleTransform.ScaleYProperty,expand);
         ripple.BeginAnimation(UIElement.OpacityProperty,new DoubleAnimation(.65,0,TimeSpan.FromSeconds(2.7)){
             RepeatBehavior=RepeatBehavior.Forever});
-        var drift=new TranslateTransform();
-        Find<Grid>("Planet").RenderTransform=drift;
-        drift.BeginAnimation(TranslateTransform.YProperty,new DoubleAnimation(-4,4,TimeSpan.FromSeconds(2.2)){
-            AutoReverse=true,RepeatBehavior=RepeatBehavior.Forever,EasingFunction=new SineEase{EasingMode=EasingMode.EaseInOut}});
-        Pulse(Find<Grid>("Sphere"),.94,1.04);
-        Pulse(Find<FrameworkElement>("Halo"),.80,1);
-        var tilt=new RotateTransform(-22);
-        foreach(var layer in new[]{"Band","FrontBand"})Find<Grid>(layer).RenderTransform=tilt;
-        tilt.BeginAnimation(RotateTransform.AngleProperty,new DoubleAnimation(-29,-12,TimeSpan.FromSeconds(3.6)){
-            AutoReverse=true,RepeatBehavior=RepeatBehavior.Forever,EasingFunction=new SineEase{EasingMode=EasingMode.EaseInOut}});
-        foreach(var id in new[]{"Orbit","Orbit2","FrontOrbit","FrontOrbit2"}){
-            var ring=Find<System.Windows.Shapes.Ellipse>(id);
-            bool inner=id.EndsWith("2");
-            ring.BeginAnimation(System.Windows.Shapes.Shape.StrokeDashOffsetProperty,
-                new DoubleAnimation(0,inner?60:-52,TimeSpan.FromSeconds(inner?2.1:1.55)){RepeatBehavior=RepeatBehavior.Forever});
-        }
         foreach(var id in new[]{"AutoStart","WindowsStart","AutoUpdate","AutoTest","AutoClose"}){
             var box=Find<CheckBox>(id);
             box.ToolTip=new ToolTip{Content=new TextBlock{Text=(string)box.ToolTip,MaxWidth=315,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(6)}};
@@ -565,14 +586,60 @@ class App {
         DrawRules();
         help.Text=host+" · "+modes[Math.Min(2,target+1)]+". Нажми «Сохранить правила».";
     }
+    static bool LocalExe(string path){
+        return !String.IsNullOrWhiteSpace(path)&&System.Text.RegularExpressions.Regex.IsMatch(path,@"^[a-zA-Z]:\\")&&
+            String.Equals(Path.GetExtension(path),".exe",StringComparison.OrdinalIgnoreCase)&&File.Exists(path);
+    }
+    static void LaunchShortcut(string path){
+        if(!LocalExe(path))throw new IOException("Файл не найден. Удали ярлык и выбери EXE заново.");
+        // Use the desktop shell so applications do not inherit the administrator token of the launcher.
+        dynamic shell=Activator.CreateInstance(Type.GetTypeFromProgID("Shell.Application",true));
+        dynamic windows=shell.Windows();
+        object location=0,empty=Type.Missing;
+        int handle;
+        dynamic desktop=windows.FindWindowSW(ref location,ref empty,8,out handle,1);
+        if(desktop==null)throw new IOException("Открой Проводник и повтори запуск.");
+        desktop.Document.Application.ShellExecute(path,"",Path.GetDirectoryName(path),"open",1);
+    }
+    static void DrawApps(){
+        var list=Find<StackPanel>("Apps");
+        list.Children.Clear();
+        foreach(string path in opt.shortcuts){
+            var row=new DockPanel{Margin=new Thickness(0,2,0,2)};
+            var remove=Choice("×",false,0);
+            remove.ToolTip="Убрать ярлык из RazZapret. Файл останется на ПК.";
+            remove.Click+=delegate{
+                opt.shortcuts.Remove(path);
+                try{Save();DrawApps();}catch(Exception e){opt.shortcuts.Add(path);MessageBox.Show(win,e.Message);}
+            };
+            var start=Choice("Запустить",false,1);
+            start.Click+=delegate{try{LaunchShortcut(path);}catch(Exception e){MessageBox.Show(win,e.Message,"RazZapret");}};
+            foreach(var button in new[]{remove,start}){DockPanel.SetDock(button,Dock.Right);row.Children.Add(button);}
+            var title=Label(Path.GetFileNameWithoutExtension(path));
+            title.TextTrimming=TextTrimming.CharacterEllipsis;
+            title.ToolTip=path;
+            row.Children.Add(title);
+            list.Children.Add(row);
+        }
+    }
+    static void AddShortcut(){
+        var dialog=new Microsoft.Win32.OpenFileDialog{Title="Выбери программу",Filter="Приложения Windows (*.exe)|*.exe",CheckFileExists=true};
+        if(dialog.ShowDialog(win)!=true)return;
+        var path=dialog.FileName;
+        if(!LocalExe(path)){MessageBox.Show(win,"Выбери EXE на этом компьютере.");return;}
+        if(opt.shortcuts.Contains(path,StringComparer.OrdinalIgnoreCase)){MessageBox.Show(win,"Этот ярлык уже добавлен.");return;}
+        opt.shortcuts.Add(path);
+        try{Save();DrawApps();}catch(Exception e){opt.shortcuts.Remove(path);MessageBox.Show(win,e.Message);}
+    }
     static void Editor(){
+        Btn("AddApp").Click+=delegate{try{AddShortcut();}catch(Exception e){MessageBox.Show(win,e.Message);}};
         var address=Find<TextBox>("Address");
         address.TextChanged+=delegate{Find<TextBlock>("Hint").Visibility=address.Text.Length==0?Visibility.Visible:Visibility.Collapsed;};
         address.KeyDown+=(s,e)=>{if(e.Key==System.Windows.Input.Key.Enter){AddSite(0);e.Handled=true;}};
         Btn("Include").Click+=delegate{AddSite(0);};
         Btn("Exclude").Click+=delegate{AddSite(1);};
         Btn("Sites").Click+=delegate{
-            try{LoadRules();Page("Rules");}catch(Exception e){Info(e.Message);}
+            try{DrawApps();if(!opt.removed)LoadRules();Page("Rules");}catch(Exception e){Info(e.Message);}
         };
         Btn("Back").Click+=delegate{Page("Home");};
         Btn("Apply").Click+=delegate{
@@ -717,8 +784,74 @@ class App {
         }
         return null;
     }
-    static async Task RemoveOld(string dir,string[] approved){
-        if(!Old(dir)||!Plain(Path.Combine(dir,"bin")))throw new IOException("Папка изменилась. Выполни поиск ещё раз.");
+    static bool OwnEngine(string dir){
+        return String.Equals(dir,Path.Combine(root,"engine"),StringComparison.OrdinalIgnoreCase)
+            &&Plain(dir)&&Plain(Path.Combine(dir,"bin"))&&File.Exists(Path.Combine(dir,"general.bat"))
+            &&File.Exists(Path.Combine(dir,@"bin\winws2.exe"));
+    }
+    static void EngineUI(){
+        foreach(var id in new[]{"StopBtn","Settings","Choose","TestBtn","Clean","RemoveEngine","AutoStart","AutoTest","WindowsStart","AutoClose"})
+            Find<FrameworkElement>(id).IsEnabled=!opt.removed;
+        Btn("StartBtn").Content=opt.removed?"Установить Zapret":"▶    Запустить";
+        Find<FrameworkElement>("NetworkRules").Visibility=opt.removed?Visibility.Collapsed:Visibility.Visible;
+        Btn("Apply").Visibility=opt.removed?Visibility.Collapsed:Visibility.Visible;
+        Btn("Back").Content=opt.removed?"Назад":"Отмена";
+        if(opt.removed)Btn("Choose").Content="Нет профиля";
+        displayed=-1;Status();
+    }
+    static void Restore(){
+        if(Directory.Exists(data))throw new IOException("Папка движка уже существует. Проверь её перед установкой.");
+        Directory.Move(Extract(Resource("zap")),data);
+        opt.removed=false;opt.version="2.0.0";opt.githubInitialized=false;
+        Profiles();InitGitHub();Save();EngineUI();
+        Info("Zapret установлен. Выбери BAT и нажми «Запустить».");
+    }
+    static void TrashFile(string path){
+        if(!File.Exists(path))return;
+        if((File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0)throw new IOException("Пропущена ссылка: "+path);
+        Microsoft.VisualBasic.FileIO.FileSystem.DeleteFile(path,Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs,
+            Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin,Microsoft.VisualBasic.FileIO.UICancelOption.ThrowException);
+        if(File.Exists(path))throw new IOException("Не удалось убрать "+path);
+    }
+    static void RemoveDesktopLink(string exe){
+        var link=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),"RazZapret.lnk");
+        if(!File.Exists(link))return;
+        dynamic shell=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell",true));
+        string target=shell.CreateShortcut(link).TargetPath;
+        if(String.Equals(target,exe,StringComparison.OrdinalIgnoreCase)||String.Equals(target,Installed,StringComparison.OrdinalIgnoreCase))TrashFile(link);
+    }
+    static async Task Uninstall(bool all){
+        string exe=Assembly.GetExecutingAssembly().Location;
+        string title=all?"Удалить лаунчер и Zapret?":"Удалить только Zapret?";
+        string details="Остановим встроенный Zapret, отключим его автозапуск и удалим движок вместе с BAT и правилами сайтов.\n\n"+
+            (all?"Также удалим настройки, список ярлыков, ярлык на рабочем столе, установленную копию лаунчера и текущий файл:\n"+exe:
+            "Лаунчер и ярлыки останутся. Вернуть движок можно кнопкой «Установить Zapret».")+
+            "\n\nДругие установки и приложения на ПК останутся. Продолжить?";
+        if(MessageBox.Show(win,details,title,MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
+        if(!Plain(root))throw new IOException("Проверь папку RazZapret.");
+        if(Directory.Exists(data)&&!OwnEngine(data))throw new IOException("Не удалось подтвердить папку движка.");
+        if(Registered())Register(false);
+        Find<CheckBox>("WindowsStart").IsChecked=false;
+        if(Directory.Exists(data)){
+            var services=new[]{"zapret"}.Concat(driverServices).Where(n=>Owns(n,data)).ToArray();
+            await RemoveOld(data,services,true);
+        }
+        opt.removed=true;opt.launch=false;opt.ready=true;
+        EngineUI();Save();
+        Info("Zapret удалён. Лаунчер и ярлыки сохранены.");
+        if(!all)return;
+        RemoveDesktopLink(exe);
+        if(!String.Equals(exe,Installed,StringComparison.OrdinalIgnoreCase))TrashFile(Installed);
+        foreach(var name in new[]{"results.txt","Flowseal-LICENSE.txt","settings.json"})TrashFile(Path.Combine(root,name));
+        try{TrashFile(exe);}
+        catch(Exception e){
+            Save();
+            throw new IOException("Windows не удалила открытый лаунчер. Закрой его и удали файл вручную: "+exe+"\n"+e.Message);
+        }
+        Application.Current.Shutdown();
+    }
+    static async Task RemoveOld(string dir,string[] approved,bool installed=false){
+        if(!(installed?OwnEngine(dir):Old(dir))||!Plain(Path.Combine(dir,"bin")))throw new IOException("Папка изменилась. Выполни поиск ещё раз.");
         if(Assembly.GetExecutingAssembly().Location.StartsWith(dir+@"\",StringComparison.OrdinalIgnoreCase))
             throw new IOException("Перенеси RazZapret.exe из старой папки и запусти снова.");
         if(Environment.CurrentDirectory.StartsWith(dir+@"\",StringComparison.OrdinalIgnoreCase)||
@@ -752,7 +885,7 @@ class App {
         foreach(string name in approved){
             if(Owns(name,dir))await ServiceCommand(name,"delete");
         }
-        if(!Old(dir))throw new IOException("Папка изменилась. Повтори поиск.");
+        if(!(installed?OwnEngine(dir):Old(dir)))throw new IOException("Папка изменилась. Повтори поиск.");
         Recycle(dir);
         if(Directory.Exists(dir))throw new IOException("Windows не переместила папку в корзину.");
     }
@@ -1102,12 +1235,13 @@ class App {
                 using(var license=Resource("license"))
                 using(var destination=File.Create(Path.Combine(root,"Flowseal-LICENSE.txt"))) license.CopyTo(destination);
                 if(File.Exists(file))opt=json.Deserialize<Options>(File.ReadAllText(file));
-                if(!Directory.Exists(data))Directory.Move(Extract(Resource("zap")),data);
+                if(!opt.removed&&!Directory.Exists(data))Directory.Move(Extract(Resource("zap")),data);
                 profile=Find<ComboBox>("Profile");
                 profile.SelectionChanged+=delegate{if(profile.SelectedItem!=null){opt.profile=(string)profile.SelectedItem;Btn("Choose").Content=opt.profile+"   ▾";Save();}};
-                Profiles();Status();
+                if(!opt.removed)Profiles();
+                EngineUI();
                 login=args.Contains("--login");
-                refresh=InitGitHub();
+                refresh=!opt.removed&&InitGitHub();
                 LoginControl();
                 Toggle("AutoStart",opt.launch,x=>opt.launch=x);
                 Toggle("AutoUpdate",opt.update,x=>opt.update=x);
@@ -1116,7 +1250,7 @@ class App {
 
                 win.Closing+=(s,e)=>{e.Cancel=busy&&answer==null;};
                 Find<Button>("CloseBtn").Click+=delegate{win.Close();};
-                Find<Button>("StartBtn").Click+=delegate{Run(async delegate{Info("Запускаем "+opt.profile+"…");await Start(opt.profile);Info("Активен "+opt.profile);});};
+                Find<Button>("StartBtn").Click+=delegate{Run(async delegate{if(opt.removed){Restore();return;}Info("Запускаем "+opt.profile+"…");await Start(opt.profile);Info("Активен "+opt.profile);});};
                 Find<Button>("StopBtn").Click+=delegate{Run(async delegate{Stop();Info("Zapret остановлен");await Task.Yield();});};
                 Find<Button>("TestBtn").Click+=delegate{Run(Compare);};
                 Find<Button>("UpdateBtn").Click+=delegate{Run(()=>Check(false));};
@@ -1128,10 +1262,21 @@ class App {
                     var p=Process.Start(new ProcessStartInfo("cmd.exe","/d /c service.bat"){WorkingDirectory=data});
                     await Task.Run(()=>p.WaitForExit());Status();
                 });};
+                Btn("RemoveEngine").Click+=delegate{Run(()=>Uninstall(false));};
+                Btn("RemoveAll").Click+=delegate{Run(()=>Uninstall(true));};
                 StartupControls();
                 keepOpen=!opt.ready||!opt.shortcutAsked;
                 if(opt.ready&&opt.shortcutAsked)Find<FrameworkElement>("Setup").Visibility=Visibility.Collapsed;
-                win.ContentRendered+=delegate{Run(async delegate{
+                bool opened=false;
+                var monitor=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(2)};
+                monitor.Tick+=delegate{if(!busy&&!opt.removed)Status();};
+                win.Closed+=delegate{monitor.Stop();};
+                win.ContentRendered+=delegate{
+                    if(opened)return;
+                    opened=true;
+                    monitor.Start();
+                    Run(async delegate{
+                    if(opt.removed){Page("Home");await Check(false);return;}
                     if(!opt.ready){
                         string error=null;
                         try{await Setup(true);}catch(Exception e){error=e.Message;}
