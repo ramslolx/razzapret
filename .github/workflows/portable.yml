@@ -1,8 +1,8 @@
 name: Portable
 on:
   workflow_call:
-  push:
-    paths: ['.github/workflows/portable.yml', 'portable.py']
+  pull_request:
+    paths: ['.github/workflows/portable.yml', 'portable.py', 'test_portable.py']
 permissions:
   contents: read
 jobs:
@@ -41,6 +41,7 @@ jobs:
           cp tpws ../../tpws
       - name: Verify local SOCKS5 handshake and GUI
         run: |
+          python -m unittest test_portable
           python portable.py --self-test
           if [[ "$RUNNER_OS" == "Linux" ]]; then
             xvfb-run -a python portable.py --test-ui

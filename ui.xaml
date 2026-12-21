@@ -53,9 +53,6 @@
                             <Ellipse.RenderTransform><TranslateTransform x:Name="Knob" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"/></Ellipse.RenderTransform>
                         </Ellipse>
                     </Border>
-                    <Border Width="19" Height="19" CornerRadius="10" BorderBrush="#858592" BorderThickness="1" Margin="0,0,9,0" Cursor="Help" ToolTip="{TemplateBinding ToolTip}" ToolTipService.InitialShowDelay="150" ToolTipService.ShowDuration="30000">
-                        <TextBlock Text="?" FontSize="13" Foreground="#CCCCD6" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                    </Border>
                     <TextBlock Text="{TemplateBinding Content}" TextWrapping="Wrap" VerticalAlignment="Center"/>
                 </DockPanel>
                 <ControlTemplate.Triggers>
@@ -83,9 +80,9 @@
         <Button DockPanel.Dock="Right" Name="MaxBtn" Content="□" Padding="12,6" ToolTip="Развернуть или восстановить"/>
         <Button DockPanel.Dock="Right" Name="MinBtn" Content="─" Padding="11,6" ToolTip="Свернуть"/>
         <Image Name="Mark" Width="40" Height="40" Margin="5,0,10,0"/>
-        <TextBlock VerticalAlignment="Center" FontWeight="SemiBold" FontSize="21">RazZapret <Run Foreground="#A1A1AC" FontSize="13">  0.2.1</Run></TextBlock>
+        <TextBlock VerticalAlignment="Center" FontWeight="SemiBold" FontSize="21">RazZapret <Run Foreground="#A1A1AC" FontSize="13">  0.3.0</Run></TextBlock>
     </DockPanel>
-    <ScrollViewer Name="Viewport" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+    <ScrollViewer Name="Viewport" PanningMode="VerticalOnly" CanContentScroll="False" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
     <Grid Name="Body" Margin="4,4,4,6" MaxWidth="1250" VerticalAlignment="Center">
         <Grid Name="Home" Visibility="Collapsed">
             <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="0"/></Grid.ColumnDefinitions>
@@ -121,9 +118,9 @@
                         <TextBlock Name="VersionLabel" Foreground="#ADADB3" HorizontalAlignment="Center" Margin="0,3,0,10"/>
                         <UniformGrid Columns="2">
                             <Button Name="StartBtn" Background="#39E997" Foreground="#052919" FontSize="16" Padding="8,14" Content="▶    Запустить"/>
-                            <Button Name="StopBtn" Background="#FF4356" Foreground="#240207" FontSize="16" Padding="8,14" Content="■    Остановить"/>
+                            <Button Name="TestBtn" Content="Сравнить BAT" FontSize="16" Padding="8,14"/>
                         </UniformGrid>
-                        <DockPanel Margin="0,5,0,0"><Button DockPanel.Dock="Right" Name="TestBtn" Content="Сравнить BAT"/><Button Name="Choose" Content="Профиль"/></DockPanel>
+                        <UniformGrid Columns="2" Margin="0,5,0,0"><Button Name="Choose" Content="Профиль"/><Button Name="Saved" Content="Мои профили"/></UniformGrid>
                         <ComboBox Name="Profile" Visibility="Collapsed"/>
                     </StackPanel>
                 </Border>
@@ -138,10 +135,11 @@
                         <CheckBox Name="AutoStart" Content="Включать Zapret при открытии вручную" ToolTip="Когда ты открываешь RazZapret сам, выбранный профиль запускается без нажатия кнопки «Запустить»."/>
                         <CheckBox Name="AutoUpdate" Content="Устанавливать обновления автоматически" ToolTip="Проверяем обновления один раз при открытии лаунчера. Можно проверить вручную. Если включено, новые версии RazZapret и Zapret установятся сами. Иначе покажем кнопку установки."/>
                         <CheckBox Name="AutoTest" Content="Подбирать лучший BAT раз в неделю" ToolTip="BAT — это набор настроек подключения. Если прошло 7 дней с прошлого сравнения, при следующем автозапуске проверим GitHub, Discord и YouTube с разными настройками и выберем лучшие. Связь может ненадолго прерываться."/>
+                        <CheckBox Name="Vpn" Content="Приостанавливать Zapret при VPN" ToolTip="Пока окно открыто, следим за активными VPN-адаптерами. Когда VPN отключится, вернём только тот профиль, который был включён. Автозакрытие окна при этом отключается."/>
                         <CheckBox Name="AutoClose" Content="После запуска оставить Zapret в фоне" ToolTip="Если запуск и проверка обновлений прошли успешно, через 8 секунд закроется только окно. Zapret продолжит работать. Нажми в окне, чтобы отменить отсчёт."/>
                     </StackPanel>
                 </Border>
-                <Button Name="Shortcut" Content="Создать ярлык на рабочем столе" Margin="4,12,4,0"/>
+                <UniformGrid Columns="2" Margin="0,8,0,0"><Button Name="Shortcut" Content="Ярлык на рабочем столе"/><Button Name="Diagnostics" Content="Диагностика сети"/></UniformGrid>
                 <UniformGrid Columns="2" Margin="0,4,0,0"><Button Name="Clean" Content="Старые версии и кэш"/><Button Name="UpdateBtn" Content="Проверить обновления"/></UniformGrid>
                 <UniformGrid Columns="2" Margin="0,5,0,0"><Button Name="RemoveEngine" Foreground="#FF9BA7" Content="Удалить Zapret"/><Button Name="RemoveAll" Foreground="#FF9BA7" Padding="5,10" Content="Удалить лаунчер и Zapret"/></UniformGrid>
             </StackPanel>
@@ -180,7 +178,14 @@
         <Button Name="Apply" Content="Сохранить правила" Background="#39E997" Foreground="#042019"/>
     </UniformGrid>
 </StackPanel>
-<DockPanel Name="Picker" MaxWidth="780" Visibility="Collapsed"><Button Name="CancelPick" DockPanel.Dock="Bottom" Content="Назад"/><StackPanel Name="Choices"/></DockPanel>
+<StackPanel Name="Library" Visibility="Collapsed" Margin="8" MaxWidth="720">
+    <TextBlock Text="Мои профили" FontWeight="SemiBold" FontSize="24"/>
+    <TextBlock Text="Сохраняются выбранный BAT и действующие правила сайтов. Загрузка заменит правила и перезапустит включённый Zapret." Foreground="#BBBBCA" TextWrapping="Wrap" Margin="0,8,0,14"/>
+    <DockPanel><Button DockPanel.Dock="Right" Name="SavePreset" Content="Сохранить"/><TextBox Name="PresetName" MaxLength="48" Padding="10" VerticalContentAlignment="Center"/></DockPanel>
+    <StackPanel Name="PresetList" Margin="0,15"/>
+    <Button Name="ExitLibrary" Content="Назад"/>
+</StackPanel>
+<DockPanel Name="Picker" MaxWidth="780" Visibility="Collapsed"><Button Name="CancelPick" DockPanel.Dock="Bottom" Content="Назад"/><StackPanel><TextBlock Name="PickerTitle" FontSize="17" Margin="5,8"/><StackPanel Name="Choices"/></StackPanel></DockPanel>
 <StackPanel Name="Setup" Opacity="0" MaxWidth="590" VerticalAlignment="Center">
     <Grid Width="268" Height="248">
         <Ellipse><Ellipse.Fill><RadialGradientBrush>

@@ -1,4 +1,11 @@
-"""RazZapret desktop client for the local tpws SOCKS5 backend."""
+"""RazZapret desktop client. Native services are installed and configured separately."""
+import math
+import plistlib
+import queue
+import re
+import threading
+import urllib.request
+from tkinter import ttk, messagebox, simpledialog
 import json
 from pathlib import Path
 import socket
@@ -14,6 +21,7 @@ CONFIG = Path.home() / ".config" / "razzapret" / "settings.json"
 PRESETS = {
     "Discord": "discord.com discordapp.net discordapp.com discord.gg discord.media",
     "YouTube": "youtube.com youtu.be googlevideo.com ytimg.com",
+    "GitHub": "github.com githubassets.com githubusercontent.com",
     "Steam": "steampowered.com steamcommunity.com steamstatic.com",
 }
 BG, PANEL, TEXT, MUTED = "#0b0b0e", "#1c1c22", "#fafafa", "#bcbcc7"
@@ -76,105 +84,427 @@ def self_test():
         stop_process(process)
 
 
+
+MAC = sys.platform == "darwin"
+NATIVE = "utun + PF route-to" if MAC else "NFQUEUE · nfqws"
+PROXY = "tpws · SOCKS5 (TCP)"
+AGENT = Path.home() / "Library/LaunchAgents/store.razzapret.launcher.plist"
+MAC_ROOT = Path("/Library/Application Support/ZapretMac")
+PLIST = Path("/Library/LaunchDaemons/io.github.flowseal.zapretmac.plist")
+HELP = ("https://github.com/Flowseal/zapret-mac-discord-youtube/releases/latest" if MAC
+        else "https://github.com/bol-van/zapret2")
+
+
+def output(*args):
+    return subprocess.run(args, timeout=5, capture_output=True, text=True).stdout.strip()
+
+
+def unit():
+    if MAC:
+        if PLIST.is_file() and (MAC_ROOT / "bin/utunws").is_file():
+            return "io.github.flowseal.zapretmac"
+    elif Path("/usr/bin/systemctl").exists():
+        for name in ("zapret2.service", "zapret.service"):
+            if output("/usr/bin/systemctl", "show", "-p", "LoadState", "--value", name) == "loaded":
+                return name
+    return None
+
+
+def active(service):
+    if not service:
+        return False
+    if MAC:
+        return "state = running" in output("/bin/launchctl", "print", "system/" + service)
+    return output("/usr/bin/systemctl", "is-active", service) == "active"
+
+
+def change_service(service, enable):
+    if not service or service != unit():
+        raise ValueError("Системная служба отсутствует или изменилась.")
+    if MAC:
+        script = MAC_ROOT / ("restart.sh" if enable else "stop.sh")
+        for item in (MAC_ROOT, script, PLIST):
+            if item.is_symlink() or item.stat().st_uid or item.stat().st_mode & 0o022:
+                raise ValueError("Проверь установку ZapretMac и права файлов.")
+        cmd = ["/usr/bin/osascript", "-e",
+               'do shell script "/bin/sh ' + "'" + str(script) + "'" + '" with administrator privileges']
+    else:
+        cmd = ["/usr/bin/systemctl", "start" if enable else "stop", service]
+    subprocess.run(cmd, check=True, timeout=90, capture_output=True)
+    for _ in range(24):
+        if active(service) == enable and (not MAC or not enable or "utun50" in dict(socket.if_nameindex()).values()):
+            return
+        time.sleep(.5)
+    raise RuntimeError("Служба не подтвердила смену состояния. Открой диагностику.")
+
+
+def vpn():
+    if MAC:
+        return "(Connected)" in output("/usr/sbin/scutil", "--nc", "list") or bool(
+            re.search(r"interface:\s+utun(?!50\b)\d+", output("/sbin/route", "-n", "get", "default")))
+    for path in Path("/sys/class/net").iterdir():
+        if re.match(r"^(tun|wg|tap|tailscale|vpn|ppp|proton|amnezia|mullvad)", path.name, re.I):
+            if (path / "operstate").read_text().strip() in {"unknown", "up"}:
+                return True
+    return False
+
+
+def diagnose():
+    lines = ["Служба: " + (unit() or "не установлена"), "VPN: " + ("обнаружен" if vpn() else "не обнаружен")]
+    for host in ("discord.com", "api.github.com", "www.youtube.com"):
+        try:
+            socket.getaddrinfo(host, 443)
+        except OSError:
+            lines.append(host + " · ошибка DNS")
+            continue
+        try:
+            start = time.monotonic()
+            req = urllib.request.Request("https://" + host, headers={"User-Agent": "RazZapret/0.3.0"})
+            with urllib.request.urlopen(req, timeout=4):
+                lines.append(f"{host} · HTTPS ✓ {int(1000*(time.monotonic()-start))} мс")
+        except OSError as err:
+            lines.append(host + " · " + str(err)[:80])
+    lines.append("Проверка HTTPS не подтверждает голос. Для проверки UDP зайди в канал Discord.")
+    return "\n".join(lines)
+
+
+def login(enable):
+    if not enable:
+        AGENT.unlink(missing_ok=True)
+        return
+    args = [sys.executable]
+    if not getattr(sys, "frozen", False):
+        args.append(str(Path(__file__).resolve()))
+    if "AppTranslocation" in sys.executable:
+        raise ValueError("Перенеси RazZapret в Программы и открой оттуда.")
+    AGENT.parent.mkdir(parents=True, exist_ok=True)
+    AGENT.write_bytes(plistlib.dumps(dict(Label="store.razzapret.launcher", RunAtLoad=True,
+                                          ProgramArguments=args + ["--login"])))
+
+
 class Launcher:
     def __init__(self, window):
-        self.window = window
-        self.process = None
-        window.title("RazZapret 0.1.4")
-        window.configure(bg=BG)
-        window.minsize(510, 520)
+        self.window, self.process = window, None
+        self.busy = self.paused = self.owned = False
+        self.events = queue.Queue()
+        self.closing = False
+        self.testing = "--test-ui" in sys.argv
+        self.service = None if self.testing else unit()
+        self.running = active(self.service)
+        window.title("RazZapret 0.3.0")
+        window.geometry("630x735")
+        window.minsize(465, 360)
         window.protocol("WM_DELETE_WINDOW", self.close)
         try:
-            settings = json.loads(CONFIG.read_text(encoding="utf-8"))
+            self.data = json.loads(CONFIG.read_text(encoding="utf-8")) if not self.testing else {}
         except (OSError, ValueError):
-            settings = {}
-        self.status = tk.StringVar(value="Остановлен")
-        self.port = tk.StringVar(value=str(settings.get("port", 1080)))
+            self.data = {}
+        self.profiles = self.data.setdefault("profiles", {})
+        self.status = tk.StringVar(value="Служба активна" if self.running else "Остановлен")
+        self.port = tk.StringVar(value=str(self.data.get("port", 1080)))
         self.options = {}
-        main = tk.Frame(window, bg=BG, padx=26, pady=20)
-        main.pack(fill="both", expand=True)
+        self.mode = tk.StringVar(value=NATIVE if self.running else self.data.get("mode", NATIVE))
+        self.pause = tk.BooleanVar(value=self.data.get("pause", False))
+        view = tk.Canvas(window, bg=BG, highlightthickness=0, yscrollincrement=1)
+        scroll = ttk.Scrollbar(window, command=view.yview)
+        scroll.pack(side="right", fill="y")
+        view.configure(yscrollcommand=scroll.set)
+        view.pack(fill="both", expand=True)
+        main = tk.Frame(view, bg=BG, padx=20, pady=14)
+        item = view.create_window(0, 0, window=main, anchor="nw")
+        main.bind("<Configure>", lambda e: view.configure(scrollregion=view.bbox("all")))
+        view.bind("<Configure>", lambda e: view.itemconfigure(item, width=e.width))
+        def wheel(e):
+            if e.widget == self.sites and self.sites.yview() != (0., 1.):
+                return
+            view.yview_scroll(-int(e.delta)*4 if e.delta else (-48 if e.num == 4 else 48), "units")
+        for event in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+            window.bind_all(event, wheel)
 
         def label(value, size=12, color=TEXT):
             widget = tk.Label(main, text=value, bg=BG, fg=color, justify="left",
-                              font=("Helvetica", size), anchor="w")
-            widget.pack(fill="x", pady=5)
+                              font=("Helvetica", size), anchor="w", wraplength=410)
+            widget.pack(fill="x", pady=4)
             return widget
 
-        label("RazZapret    0.1.4", 23)
-        label("", 13, GREEN).configure(textvariable=self.status)
-        label("В настройках приложения выбери SOCKS5, адрес 127.0.0.1\nи порт ниже. Включи DNS через прокси.", 11, MUTED)
-        line = tk.Frame(main, bg=BG)
-        line.pack(fill="x", pady=6)
-        tk.Label(line, text="Порт  ", bg=BG, fg=TEXT).pack(side="left")
-        tk.Entry(line, textvariable=self.port, width=8, bg=PANEL, fg=TEXT,
-                 insertbackground=TEXT, highlightthickness=0).pack(side="left")
-        label("Готовые наборы доменов", 14)
-        row = tk.Frame(main, bg=BG)
-        row.pack(fill="x")
-        for name in PRESETS:
-            flag = tk.BooleanVar(value=name in settings.get("apps", ["Discord", "YouTube"]))
-            self.options[name] = flag
-            tk.Checkbutton(row, text=name, variable=flag, bg=BG, fg=TEXT, selectcolor=PANEL,
-                           activebackground=PANEL, activeforeground=TEXT).pack(side="left", padx=4)
-        label("Свои сайты · по одному в строке", 12)
-        self.sites = tk.Text(main, height=5, bg=PANEL, fg=TEXT, insertbackground=TEXT,
-                             width=45, padx=10, pady=10, highlightthickness=0, relief="flat")
-        self.sites.pack(fill="both", expand=True)
-        self.sites.insert("1.0", settings.get("sites", ""))
-        actions = tk.Frame(main, bg=BG)
-        actions.pack(fill="x", pady=14)
-        for text, color, callback in [("Применить и запустить", GREEN, self.start),
-                                      ("Остановить", RED, self.stop)]:
-            control = tk.Label(actions, text=text, padx=10, pady=11, bg=color, fg=BG,
-                               cursor="hand2", font=("Helvetica", 12, "bold"), takefocus=1)
-            control.pack(side="left", fill="x", expand=True, padx=3)
-            for event in ("<Button-1>", "<Return>", "<space>"):
-                control.bind(event, lambda _, action=callback: action())
-        link = label("Скачать обновления на GitHub ↗", 11, MUTED)
-        link.configure(cursor="hand2")
-        link.bind("<Button-1>", lambda _: webbrowser.open("https://github.com/ramslolx/razzapret/releases/latest"))
-        window.after(400, self.monitor)
+        def row():
+            frame = tk.Frame(main, bg=BG)
+            frame.pack(fill="x", pady=5)
+            return frame
 
-    def start(self):
+        def button(frame, text, callback, color=PANEL):
+            b = tk.Label(frame, text=text, padx=6, pady=10, bg=color, fg=TEXT if color == PANEL else BG,
+                         cursor="hand2", font=("Helvetica", 11, "bold"), takefocus=1)
+            b.pack(side="left", fill="x", expand=True, padx=3)
+            for event in ("<Button-1>", "<Return>", "<space>"):
+                b.bind(event, lambda _, action=callback: action() if not self.busy else None)
+            return b
+
+        label("RazZapret    0.3", 20)
+        self.planet = tk.Canvas(main, bg=BG, height=92, highlightthickness=0)
+        self.planet.pack(fill="x")
+        self.phase, self.speed, self.blend = 0., 0., 0.
+        self.animate()
+        label("", 13).configure(textvariable=self.status)
+        line = row()
+        self.power = button(line, "Запустить", self.toggle, GREEN)
+        button(line, "Диагностика сети", lambda: self.work(diagnose, self.report))
+        self.selector = ttk.Combobox(main, state="readonly", values=[NATIVE, PROXY], textvariable=self.mode)
+        self.selector.pack(fill="x", pady=4)
+        self.selector.bind("<<ComboboxSelected>>", lambda _: self.refresh())
+        self.hint = label("", 11, MUTED)
+        button(row(), "Установка системного движка ↗", lambda: webbrowser.open(HELP))
+        prefs = row()
+        def option(title, flag, action, help_text):
+            box = tk.Checkbutton(prefs, text=title, variable=flag, command=action, bg=BG,
+                                 fg=TEXT, selectcolor=PANEL, activebackground=PANEL, activeforeground=TEXT)
+            box.pack(side="left")
+            box.bind("<Enter>", lambda _: self.hint.configure(text=help_text))
+            box.bind("<Leave>", lambda _: self.refresh())
+        option("Пауза при VPN", self.pause, self.save_flags, "При обнаружении VPN приостановим запущенный здесь профиль. Оставь окно открытым.")
+        if MAC:
+            self.login = tk.BooleanVar(value=AGENT.exists())
+            option("При входе в macOS", self.login, self.set_login, "Открывать лаунчер и запускать выбранный режим при входе в систему.")
+        self.group = ttk.Combobox(main, state="readonly", values=list(self.profiles))
+        self.group.pack(fill="x", pady=4)
+        self.group.bind("<<ComboboxSelected>>", self.load_profile)
+        line = row()
+        button(line, "Сохранить профиль", self.save_profile)
+        button(line, "Удалить профиль", self.delete_profile)
+        self.proxy = tk.Frame(main, bg=BG)
+        line = tk.Frame(self.proxy, bg=BG)
+        line.pack(fill="x")
+        tk.Label(line, text="Порт tpws", bg=BG, fg=TEXT).pack(side="left")
+        tk.Entry(line, textvariable=self.port, width=6, bg=PANEL, fg=TEXT, insertbackground=TEXT).pack(side="left")
+        for name in PRESETS:
+            flag = tk.BooleanVar(value=name in self.data.get("apps", ["Discord", "YouTube"]))
+            self.options[name] = flag
+            tk.Checkbutton(line, text=name, variable=flag, bg=BG, fg=TEXT, selectcolor=PANEL,
+                           activebackground=PANEL, activeforeground=TEXT).pack(side="left")
+        tk.Label(self.proxy, text="Свои сайты для tpws · по одному в строке", bg=BG, fg=MUTED).pack(anchor="w")
+        self.sites = tk.Text(self.proxy, height=4, bg=PANEL, fg=TEXT, insertbackground=TEXT,
+                             width=35, padx=10, pady=8, highlightthickness=0)
+        self.sites.pack(fill="x")
+        self.sites.insert("1.0", self.data.get("sites", ""))
+        link=label("Скачать обновления на GitHub ↗",11,MUTED)
+        link.configure(cursor="hand2")
+        link.bind("<Button-1>",lambda _:webbrowser.open("https://github.com/ramslolx/razzapret/releases/latest"))
+        self.refresh()
+        window.after(300, self.monitor)
+        if "--login" in sys.argv and not self.running and not self.testing:
+            window.after(700, self.toggle)
+
+    def animate(self):
+        canvas = self.planet
+        target = 1 if self.running else 0
+        self.speed += (.14 * (target - self.speed))
+        self.blend += (.14 * (target - self.blend))
+        self.phase += self.speed*.06
+        pulse = 22*math.sin(time.monotonic()*1.55)
+        color = "#%02x%02x%02x" % tuple(int(a*(1-self.blend)+b*self.blend)
+                                       for a,b in zip((229+pulse,62,81),(64,227,156)))
+        canvas.delete("all")
+        x, y = canvas.winfo_width()/2, 46+3*math.sin(self.phase)
+        canvas.create_oval(x-32,y-32,x+32,y+32,fill=color,outline="")
+        for r, sign in ((66,1),(75,-1)):
+            for offset in (0, math.pi):
+                pts = []
+                for i in range(38):
+                    a = self.phase*sign+offset+i*.075
+                    dx = math.cos(a)*r
+                    if math.sin(a)<0 and abs(dx)<30:
+                        if len(pts)>3:
+                            canvas.create_line(*pts, fill=color, width=2)
+                        pts = []
+                        continue
+                    pts.extend((x+dx,y+math.sin(a)*r*.23-dx*.32))
+                if len(pts)>3:
+                    canvas.create_line(*pts, fill=color, width=2)
+        self.window.after(35, self.animate)
+
+    def refresh(self):
+        self.selector.configure(state="disabled" if self.running or self.paused or self.busy else "readonly")
+        self.group.configure(state=self.selector.cget("state"))
+        self.power.configure(text="Подождите…" if self.busy else "Отменить возврат" if self.paused
+                             else "Отключить" if self.running else "Запустить", bg=RED if self.running else GREEN)
+        if self.mode.get()==NATIVE:
+            self.proxy.pack_forget()
+            self.hint.configure(text="TCP и UDP без SOCKS5. Используются правила системной службы. Для Discord Voice нужен профиль UDP/STUN." if self.service
+                                else "Требуется установка и настройка "+("ZapretMac" if MAC else "zapret2 с nfqws2 и systemd")+".")
+        else:
+            self.proxy.pack(fill="x", pady=6)
+            self.hint.configure(text="Ручной режим только TCP. Укажи в приложении SOCKS5 127.0.0.1 и порт ниже. Для голоса выбери системный режим.")
+
+    def snapshot(self):
+        return dict(mode=self.mode.get(), port=self.port.get(), sites=self.sites.get("1.0","end").strip(),
+                    apps=[k for k,v in self.options.items() if v.get()])
+
+    def save_flags(self):
+        self.data.update(self.snapshot(), pause=self.pause.get())
+        CONFIG.parent.mkdir(parents=True,exist_ok=True)
+        tmp = CONFIG.with_suffix(".tmp")
+        tmp.write_text(json.dumps(self.data,ensure_ascii=False),encoding="utf-8")
+        tmp.replace(CONFIG)
+
+    def set_login(self):
         try:
-            sites = self.sites.get("1.0", "end").strip()
-            apps = [name for name, flag in self.options.items() if flag.get()]
-            hosts = domains(sites + " " + " ".join(PRESETS[name] for name in apps))
-            port = int(self.port.get())
-            if not 1024 <= port <= 65535:
-                raise ValueError("Выбери порт от 1024 до 65535.")
-            CONFIG.parent.mkdir(parents=True, exist_ok=True)
-            tmp = CONFIG.with_suffix(".tmp")
-            tmp.write_text(json.dumps(dict(sites=sites, apps=apps, port=port)), encoding="utf-8")
-            tmp.replace(CONFIG)
-            self.stop()
-            self.process = launch(port, hosts)
-            self.status.set(f"SOCKS5   127.0.0.1:{port}   ·   TCP")
-        except (OSError, ValueError) as error:
-            self.status.set(str(error)[:58])
+            self.save_flags()
+            login(self.login.get())
+        except (ValueError,OSError) as exc:
+            self.login.set(AGENT.exists())
+            self.status.set(str(exc))
+
+    def save_profile(self):
+        name = simpledialog.askstring("Сохранить профиль", "Название профиля")
+        if not name or not name.strip():
+            return
+        name = name.strip()[:48]
+        if name in self.profiles and not messagebox.askyesno("Профили","Заменить профиль?"):
+            return
+        self.profiles[name]=self.snapshot()
+        self.save_flags()
+        self.group.configure(values=list(self.profiles))
+        self.group.set(name)
+
+    def delete_profile(self):
+        name = self.group.get()
+        if name in self.profiles and messagebox.askyesno("Профили","Удалить профиль «"+name+"»?"):
+            del self.profiles[name]
+            self.save_flags()
+            self.group.configure(values=list(self.profiles))
+            self.group.set("")
+
+    def load_profile(self,_):
+        p = self.profiles[self.group.get()]
+        self.mode.set(p["mode"])
+        self.port.set(p["port"])
+        for name, flag in self.options.items():
+            flag.set(name in p["apps"])
+        self.sites.delete("1.0","end")
+        self.sites.insert("1.0",p["sites"])
+        self.refresh()
+        self.save_flags()
+
+    def work(self,fn,done):
+        self.busy=True
+        self.refresh()
+        def background():
+            try:
+                self.events.put((done,fn(),None))
+            except Exception as exc:
+                self.events.put((done,None,exc))
+        threading.Thread(target=background,daemon=True).start()
+
+    def report(self,text):
+        if messagebox.askyesno("Диагностика сети",text+"\n\nСкопировать отчёт?"):
+            self.window.clipboard_clear()
+            self.window.clipboard_append(text)
+
+    def toggle(self):
+        if self.paused:
+            self.paused=False
+            self.status.set("Остановлен")
+            self.refresh()
+            return
+        self.switch(not self.running)
+
+    def switch(self,enable,pausing=False,closing=False):
+        if self.busy:
+            return
+        def finish(_):
+            self.running=enable
+            self.owned=enable
+            self.paused=pausing
+            self.status.set("Пауза при VPN" if pausing else self.mode.get()+" · работает" if enable else "Остановлен")
+            self.refresh()
+            if closing:
+                self.closing=True
+                self.window.destroy()
+        try:
+            if enable and self.pause.get() and vpn():
+                self.paused=True
+                self.status.set("Пауза при VPN")
+                self.refresh()
+                return
+            if enable:
+                self.save_flags()
+            if self.mode.get()==NATIVE:
+                self.service=unit()
+                if not self.service:
+                    raise ValueError("Сначала установи системную службу по ссылке ниже.")
+                if enable and active(self.service):
+                    self.running=True
+                    self.status.set("Служба уже работает")
+                    self.refresh()
+                    return
+                self.work(lambda:change_service(self.service,enable),finish)
+                return
+            if enable:
+                p=self.snapshot()
+                hosts=domains(p["sites"]+" "+" ".join(PRESETS[k] for k in p["apps"]))
+                self.process=launch(int(p["port"]),hosts)
+            else:
+                stop_process(self.process)
+                self.process=None
+            finish(None)
+        except (OSError,ValueError,subprocess.SubprocessError) as exc:
+            self.status.set(str(exc)[:90])
 
     def monitor(self):
+        if not self.events.empty():
+            done,result,err=self.events.get_nowait()
+            self.busy=False
+            if err:
+                self.paused=False
+                self.status.set("Действие отменено или нет прав." if isinstance(err,subprocess.SubprocessError) else str(err)[:90])
+                self.refresh()
+            else:
+                done(result)
+                if self.closing:
+                    return
+                self.refresh()
         if self.process and self.process.poll() is not None:
-            self.process = None
-            self.status.set("Запуск не удался. Проверь порт и настройки.")
-        self.window.after(500, self.monitor)
-
-    def stop(self):
-        stop_process(self.process)
-        self.process = None
-        self.status.set("Остановлен")
+            self.process=None
+            self.running=self.owned=False
+            self.status.set("tpws остановлен. Проверь порт и профиль.")
+            self.refresh()
+        if not self.busy and not self.testing:
+            try:
+                if self.running and self.mode.get()==NATIVE and not active(self.service):
+                    self.running=self.owned=False
+                    self.status.set("Служба остановлена")
+                    self.refresh()
+                on=self.pause.get() and vpn()
+                if self.paused and not on:
+                    self.paused=False
+                    self.refresh()
+                    self.switch(True)
+                elif on and self.running and self.owned:
+                    self.switch(False,pausing=True)
+            except (OSError,subprocess.SubprocessError):
+                self.status.set("Невозможно определить состояние сети")
+        self.window.after(150 if self.busy else 1800,self.monitor)
 
     def close(self):
-        self.stop()
-        self.window.destroy()
+        if self.busy:
+            self.status.set("Дождись завершения операции.")
+            return
+        if self.owned and self.running:
+            self.switch(False,closing=True)
+        else:
+            self.window.destroy()
 
 
 if __name__ == "__main__":
     if "--self-test" in sys.argv:
         self_test()
     else:
-        root = tk.Tk()
-        launcher = Launcher(root)
+        root=tk.Tk()
+        launcher=Launcher(root)
         if "--test-ui" in sys.argv:
-            root.after(500, launcher.close)
+            launcher.mode.set(NATIVE)
+            launcher.refresh()
+            launcher.mode.set(PROXY)
+            launcher.refresh()
+            root.after(500,launcher.close)
         root.mainloop()
