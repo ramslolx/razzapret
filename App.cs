@@ -14,7 +14,7 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Web.Script.Serialization;
 using System.Collections.Generic;
-[assembly: AssemblyVersion("0.3.0.0")]
+[assembly: AssemblyVersion("0.3.1.0")]
 class App {
     static string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"RazZapret");
     static string data = Path.Combine(root,"engine");
@@ -26,6 +26,8 @@ class App {
     }
     public class Options {
         public List<Preset> saved=new List<Preset>();
+        public Dictionary<string,string[]> appDomains=new Dictionary<string,string[]>();
+        public Dictionary<string,string> protocols=new Dictionary<string,string>();
         public bool vpn=false,loginConfigured=false;
         public string activeBat;
         public long activeSince;
@@ -108,8 +110,12 @@ class App {
         var button=Btn("StartBtn");
         button.Content=opt.removed?"Установить Zapret":paused?"Отменить возврат":active?"Отключить":"Запустить";
         button.Background=Paint(active?"#FF5265":"#39E997");
-        Find<TextBlock>("VersionLabel").Text=opt.removed?"Лаунчер сохранён":"Zapret  "+opt.version+(active&&!comparing?"   ·   "+(Active()??"BAT не определён"):"");
+        Find<TextBlock>("VersionLabel").Text=opt.removed?"Лаунчер сохранён":"Zapret  "+opt.version;
         Find<TextBlock>("Status").Text=opt.removed?"Zapret удалён":comparing?"Проверка BAT":paused?"Пауза при VPN":active?"Zapret работает":"Остановлен";
+        var bat=active?Active():null;
+        string protocol;
+        Find<TextBlock>("Protocol").Text=bat==null?(active?"BAT неизвестен":"Выбран · "+opt.profile):
+            bat+"   ·   "+(opt.protocols.TryGetValue(bat,out protocol)?protocol:"Протоколы не проверены");
         if(displayed==state)return;
         displayed=state;
         var color=comparing?Color.FromRgb(255,201,60):active?Color.FromRgb(57,233,151):Color.FromRgb(255,67,86);
@@ -190,7 +196,7 @@ class App {
     static async Task<int> Probe(string url){
         try{
             var req=(HttpWebRequest)WebRequest.Create(url);
-            req.UserAgent="RazZapret/0.3.0";
+            req.UserAgent="RazZapret/0.3.1";
             req.KeepAlive=false;
             req.AllowAutoRedirect=false;
             var task=req.GetResponseAsync();
@@ -206,6 +212,7 @@ class App {
         finally{comparing=false;Status();Save();}
     }
     static async Task CompareCore(){
+        long fastest=Int64.MaxValue;
         string best=opt.profile;
         int score=-1;
         var report=new List<string>();
@@ -215,17 +222,24 @@ class App {
                 Progress(45+50.0*report.Count/profile.Items.Count);
                 Info("Проверка "+name+" · "+(report.Count+1)+" / "+profile.Items.Count);
                 try{await Start(name);}catch(Exception e){report.Add(e.Message);continue;}
+                var watch=Stopwatch.StartNew();
+                var udp=CheckUdp();
                 int n=(await Task.WhenAll(Probe("https://github.com/"),Probe("https://discord.com/"),Probe("https://www.youtube.com/"),Probe("https://i.ytimg.com/vi/dQw4w9WgXcQ/default.jpg"))).Sum();
-                report.Add(name+"  "+n+"/4");
-                if(n>score){score=n;best=name;}
+                long ms=watch.ElapsedMilliseconds;
+                bool received=await udp;
+                opt.protocols[name]=ProtocolLabel(n,received);
+                Status();
+                report.Add(name+"  "+n+"/4 HTTPS · "+opt.protocols[name]+" · "+ms+" мс");
+                int points=n+(received?1:0);
+                if(points>score||(points==score&&ms<fastest)){score=points;best=name;fastest=ms;}
             }
             File.WriteAllLines(Path.Combine(root,"results.txt"),report);
             if(score<0)throw new Exception("Ни один BAT не запустился. Проверь службу и драйвер через меню Zapret → 12.");
             lastScore=score;
-            if(score>0) profile.SelectedItem=best;
+            if(score>0){profile.SelectedItem=best;opt.profile=best;}
             opt.last=DateTime.UtcNow;
             Save();
-            Info(score>0?best+" · "+score+"/4 HTTPS. Результаты в "+root:"Нет успешных ответов. Сохранён прежний профиль.");
+            Info(score>0?best+" · "+score+"/5 проверок. Результаты в "+root:"Нет успешных ответов. Сохранён прежний профиль.");
         }finally{Stop();}
         await Start(opt.profile);
     }
@@ -302,7 +316,7 @@ class App {
     static async Task<bool> Update(bool install,bool launcher){
         string repo=launcher?"ramslolx/razzapret":"Flowseal/zapret-discord-youtube";
         using(var web=new Client()){
-            web.Headers["User-Agent"]="RazZapret/0.3.0";
+            web.Headers["User-Agent"]="RazZapret/0.3.1";
             string url="https://api.github.com/repos/"+repo+"/releases/latest";
             string raw=null;
             try{raw=await Task.Run(()=>web.DownloadString(url));}
@@ -312,12 +326,12 @@ class App {
             if(raw==null){
                 Info("Ждём сеть и повторяем запрос к GitHub…");
                 await Task.Delay(2500);
-                web.Headers["User-Agent"]="RazZapret/0.3.0";
+                web.Headers["User-Agent"]="RazZapret/0.3.1";
                 raw=await Task.Run(()=>web.DownloadString(url));
             }
             var release=json.Deserialize<Release>(raw);
             string version=release.tag_name.TrimStart('v');
-            if(new Version(version)<=new Version(launcher?"0.3.0":opt.version)) return false;
+            if(new Version(version)<=new Version(launcher?"0.3.1":opt.version)) return false;
             if(!install)return true;
             Btn("UpdateBtn").Content="Обновляем…";
             var asset=release.assets.Single(a=>launcher?a.name=="RazZapret.exe":a.name.EndsWith(".zip"));
@@ -393,7 +407,7 @@ class App {
             EasingFunction=new SineEase{EasingMode=EasingMode.EaseInOut}});
     }
     static void Page(string name){
-        foreach(var id in new[]{"Setup","Home","Rules","Picker","Library"})
+        foreach(var id in new[]{"Setup","Home","Rules","Picker","Library","Network"})
             Find<FrameworkElement>(id).Visibility=id==name?Visibility.Visible:Visibility.Collapsed;
         Find<ScrollViewer>("Viewport").ScrollToTop();
         Reveal(Find<FrameworkElement>(name),name=="Setup"?1050:600,20);
@@ -543,6 +557,7 @@ class App {
             TextTrimming=TextTrimming.CharacterEllipsis,ToolTip=text};
     }
     static void DrawRules(){
+        DrawApps();
         var presets=Find<StackPanel>("Presets");
         var custom=Find<StackPanel>("CustomRules");
         presets.Children.Clear();
@@ -645,6 +660,34 @@ class App {
         if(desktop==null)throw new IOException("Открой Проводник и повтори запуск.");
         desktop.Document.Application.ShellExecute(path,"",Path.GetDirectoryName(path),"open",1);
     }
+    static string[] AppHosts(string path){
+        string[] saved;
+        if(opt.appDomains.TryGetValue(path,out saved))return saved;
+        string exe=Path.GetFileNameWithoutExtension(path).ToLowerInvariant();
+        if(exe.StartsWith("discord"))return sets[0].Skip(1).ToArray();
+        if(exe.StartsWith("steam"))return sets[3].Skip(1).ToArray();
+        if(exe=="telegram")return new[]{"telegram.org","t.me","telegram.me","telesco.pe"};
+        if(exe=="spotify")return new[]{"spotify.com","scdn.co","spotifycdn.com"};
+        if(exe=="githubdesktop")return sets[2].Skip(1).ToArray();
+        return new string[0];
+    }
+    static void ConfigureApp(string path){
+        var hosts=AppHosts(path);
+        string text=Microsoft.VisualBasic.Interaction.InputBox(
+            "Укажи домены через пробел или запятую. Режим применяется ко всем программам, которые используют эти сайты.",
+            Path.GetFileName(path)+" · Домены",String.Join(" ",hosts));
+        if(String.IsNullOrWhiteSpace(text))return;
+        var domains=new List<string>();
+        foreach(var token in System.Text.RegularExpressions.Regex.Split(text.Trim(),@"[\s,;]+")){
+            int target=0;
+            string host=Normalize(token,ref target);
+            if(host==null){MessageBox.Show(win,"Проверь домен "+token);return;}
+            if(!domains.Contains(host))domains.Add(host);
+        }
+        opt.appDomains[path]=domains.ToArray();
+        Save();DrawApps();
+        Find<TextBlock>("RuleHelp").Text="Выбери режим у приложения, затем нажми «Сохранить правила».";
+    }
     static void DrawApps(){
         var list=Find<StackPanel>("Apps");
         list.Children.Clear();
@@ -664,6 +707,27 @@ class App {
             title.ToolTip=path;
             row.Children.Add(title);
             list.Children.Add(row);
+            if(opt.removed)continue;
+            var domains=AppHosts(path);
+            var actions=new StackPanel{Orientation=Orientation.Horizontal,Margin=new Thickness(0,0,0,6)};
+            var edit=Choice("Домены",false,0);
+            edit.ToolTip=domains.Length==0?"Указать сайты":String.Join(", ",domains);
+            edit.Click+=delegate{try{ConfigureApp(path);}catch(Exception e){MessageBox.Show(win,e.Message);}};
+            actions.Children.Add(edit);
+            for(int i=0;i<3;i++){
+                int mode=i-1;
+                bool selected=domains.Length>0&&domains.All(host=>mode<0?
+                    !rules[0].Contains(host)&&!rules[1].Contains(host):rules[mode].Contains(host));
+                var choice=Choice(modes[i],selected,i);
+                choice.Click+=delegate{
+                    if(domains.Length==0){try{ConfigureApp(path);}catch(Exception e){MessageBox.Show(win,e.Message);}return;}
+                    Assign(domains,mode);
+                    DrawRules();
+                    Find<TextBlock>("RuleHelp").Text="Режим выбран. Нажми «Сохранить правила».";
+                };
+                actions.Children.Add(choice);
+            }
+            list.Children.Add(actions);
         }
     }
     static void AddShortcut(){
@@ -694,12 +758,33 @@ class App {
         view.PreviewMouseDown+=delegate{timer.Stop();};
         win.Closed+=delegate{timer.Stop();};
     }
+    [System.Runtime.InteropServices.DllImport("iphlpapi.dll")]
+    static extern uint GetBestInterface(uint address,out uint index);
+    static string routeSummary="Нет маршрута";
     static bool VpnOnline(){
-        return System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces().Any(n=>
-            n.OperationalStatus==System.Net.NetworkInformation.OperationalStatus.Up&&
-            (n.NetworkInterfaceType==System.Net.NetworkInformation.NetworkInterfaceType.Ppp||
-            System.Text.RegularExpressions.Regex.IsMatch(n.Name+" "+n.Description,@"(?i)vpn|wireguard|wintun|tailscale|tap-windows|tun2socks|amnezia|outline|clash|sing-box"))&&
-            n.GetIPProperties().UnicastAddresses.Count>0);
+        var available=System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces()
+            .Where(n=>n.OperationalStatus==System.Net.NetworkInformation.OperationalStatus.Up&&n.Supports(System.Net.NetworkInformation.NetworkInterfaceComponent.IPv4));
+        var routes=new List<string>();
+        int tunnels=0;
+        var interfaces=new Dictionary<int,System.Net.NetworkInformation.NetworkInterface>();
+        foreach(var n in available){
+            try{interfaces[n.GetIPProperties().GetIPv4Properties().Index]=n;}
+            catch(System.Net.NetworkInformation.NetworkInformationException){continue;}
+        }
+        // Local route lookups only. Ignore virtual LANs and inactive fallback routes.
+        foreach(var ip in new[]{"1.1.1.1","52.0.0.1","142.250.0.1","208.67.222.222"}){
+            uint index;
+            System.Net.NetworkInformation.NetworkInterface adapter;
+            if(GetBestInterface(BitConverter.ToUInt32(IPAddress.Parse(ip).GetAddressBytes(),0),out index)!=0||
+               !interfaces.TryGetValue((int)index,out adapter))continue;
+            routes.Add(adapter.Name);
+            string label=adapter.Name+" "+adapter.Description;
+            if(label.IndexOf("Radmin",StringComparison.OrdinalIgnoreCase)>=0)continue;
+            if(adapter.NetworkInterfaceType==System.Net.NetworkInformation.NetworkInterfaceType.Ppp||
+                System.Text.RegularExpressions.Regex.IsMatch(label,@"(?i)vpn|wireguard|wintun|tailscale|tap-windows|tun2socks|amnezia|outline|clash|sing-?box"))tunnels++;
+        }
+        routeSummary=routes.Count==0?"Нет маршрута IPv4":String.Join(", ",routes.Distinct());
+        return tunnels>=3;
     }
     static bool Hold(){return opt.vpn&&VpnOnline();}
     static async Task WatchVpn(){
@@ -713,34 +798,70 @@ class App {
         }
         Status();
     }
+    static string ProtocolLabel(int https,bool udp){
+        return (https>0?"TCP ✓":"TCP —")+"   "+(udp?"UDP ✓":"UDP —");
+    }
+    static async Task<bool> CheckUdp(){
+        try{
+            var lookup=Dns.GetHostAddressesAsync("stun.l.google.com");
+            if(await Task.WhenAny(lookup,Task.Delay(2000))!=lookup)return false;
+            var ip=(await lookup).First(x=>x.AddressFamily==System.Net.Sockets.AddressFamily.InterNetwork);
+            using(var socket=new System.Net.Sockets.UdpClient()){
+                socket.Connect(ip,19302);
+                byte[] request=new byte[20]{0,1,0,0,33,18,164,66,0,0,0,0,0,0,0,0,0,0,0,0};
+                Array.Copy(Guid.NewGuid().ToByteArray(),0,request,8,12);
+                await socket.SendAsync(request,request.Length);
+                var read=socket.ReceiveAsync();
+                if(await Task.WhenAny(read,Task.Delay(2200))!=read)return false;
+                byte[] reply=(await read).Buffer;
+                return reply.Length>=20&&reply[0]==1&&reply[1]==1&&reply.Skip(4).Take(16).SequenceEqual(request.Skip(4));
+            }
+        }catch{return false;}
+    }
+    static readonly List<string> reportLines=new List<string>();
+    static void NetworkRow(string name,string detail,bool? ok){
+        reportLines.Add(name+" · "+detail);
+        var panel=new StackPanel();
+        panel.Children.Add(new TextBlock{Text=name,FontSize=15,FontWeight=FontWeights.SemiBold});
+        panel.Children.Add(new TextBlock{Text=detail,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,5,0,0),
+            Foreground=Paint(ok==true?"#61EDB4":ok==false?"#FFCA42":"#BDBDCB")});
+        Find<StackPanel>("NetRows").Children.Add(new Border{Child=panel,Padding=new Thickness(16,12,16,12),
+            Background=Paint("#19191F"),CornerRadius=new CornerRadius(14),Margin=new Thickness(0,3,0,3)});
+    }
     static async Task Diagnostics(){
-        Info("Проверяем сеть и доступность сервисов…");
-        var hosts=new[]{"api.github.com","discord.com","www.youtube.com"};
-        var log=new List<string>();
-        log.Add("Сеть · "+(System.Net.NetworkInformation.NetworkInterface.GetIsNetworkAvailable()?"доступна":"нет активного подключения"));
-        log.Add("VPN · "+(VpnOnline()?"обнаружен":"не обнаружен"));
-        log.Add("Другие копии · "+(Outside()?"есть":"нет"));
-        var checks=hosts.Select(async host=>{
-            try{
-                var dns=Dns.GetHostAddressesAsync(host);
-                if(await Task.WhenAny(dns,Task.Delay(3500))!=dns)return host+" · DNS тайм-аут";
-                await dns;
-                var clock=Stopwatch.StartNew();
-                int result=await Probe("https://"+host+"/");
-                return host+" · DNS ✓   HTTPS "+(result==1?"✓ "+clock.ElapsedMilliseconds+" мс":"нет ответа или отказ");
-            }catch{return host+" · ошибка DNS";}
-        });
-        log.AddRange(await Task.WhenAll(checks));
-        string selected=Active()??opt.profile;
-        var path=Path.Combine(data,selected);
-        if(!opt.removed&&profile.Items.Contains(selected)&&File.Exists(path)){
-            var bat=File.ReadAllText(path);
-            log.Add("Discord Voice · "+(bat.Contains("50000-50100")&&bat.Contains("discord")?"в BAT есть правила UDP":"проверь UDP в BAT"));
-        }
-        log.Add("Для проверки голоса подключись к каналу Discord.");
-        var msg=String.Join("\n",log);
-        Info("Диагностика завершена.");
-        if(MessageBox.Show(win,msg+"\n\nСкопировать отчёт?", "Диагностика сети",MessageBoxButton.YesNo)==MessageBoxResult.Yes)Clipboard.SetText(msg);
+        Page("Network");
+        Find<StackPanel>("NetRows").Children.Clear();
+        var summary=Find<TextBlock>("NetSummary");
+        summary.Text="Проверяем подключение…";
+        reportLines.Clear();
+        foreach(string id in new[]{"NetBack","NetAgain","NetCopy"})Btn(id).IsEnabled=false;
+        try{
+            bool vpn=VpnOnline();
+            NetworkRow("Маршрут IPv4",routeSummary+(vpn?" · VPN активен":" · основной VPN не обнаружен"),null);
+            NetworkRow("Профиль",Active()??"Активный BAT не определён",null);
+            var udp=CheckUdp();
+            var checks=new[]{"api.github.com","discord.com","www.youtube.com"}.Select(async host=>{
+                try{
+                    var dns=Dns.GetHostAddressesAsync(host);
+                    if(await Task.WhenAny(dns,Task.Delay(3500))!=dns)return "DNS · время ожидания истекло";
+                    await dns;
+                    var watch=Stopwatch.StartNew();
+                    int result=await Probe("https://"+host+"/");
+                    return result==1?"DNS ✓   HTTPS ✓   "+watch.ElapsedMilliseconds+" мс":"DNS ✓   HTTPS · нет успешного ответа";
+                }catch{return "Ошибка DNS";}
+            }).ToArray();
+            string[] results=await Task.WhenAll(checks);
+            int i=0;
+            foreach(string host in new[]{"api.github.com","discord.com","www.youtube.com"}){
+                string result=results[i++];NetworkRow(host,result,result.Contains("HTTPS ✓"));
+            }
+            bool received=await udp;
+            NetworkRow("UDP · STUN",received?"Получен ответ stun.l.google.com":"Ответ не получен. Проверь подключение и повтори тест.",received);
+            string bat=Active();
+            if(bat!=null){opt.protocols[bat]=ProtocolLabel(results.Count(r=>r.Contains("HTTPS ✓")),received);Save();}
+            summary.Text="Проверка завершена · "+DateTime.Now.ToString("HH:mm")+"   ·   Для проверки голоса зайди в канал Discord.";
+        }catch(Exception e){summary.Text=e.Message;}
+        finally{foreach(string id in new[]{"NetBack","NetAgain","NetCopy"})Btn(id).IsEnabled=true;}
     }
     static void DrawSaved(){
         var list=Find<StackPanel>("PresetList");list.Children.Clear();
@@ -791,7 +912,7 @@ class App {
         Btn("Include").Click+=delegate{AddSite(0);};
         Btn("Exclude").Click+=delegate{AddSite(1);};
         Btn("Sites").Click+=delegate{
-            try{DrawApps();if(!opt.removed)LoadRules();Page("Rules");}catch(Exception e){Info(e.Message);}
+            try{if(opt.removed)DrawApps();else LoadRules();Page("Rules");}catch(Exception e){Info(e.Message);}
         };
         Btn("Back").Click+=delegate{Page("Home");};
         Btn("Apply").Click+=delegate{
@@ -802,6 +923,7 @@ class App {
             Run(async delegate{
                 Page("Home");
                 SaveRules();
+                opt.protocols.Clear();Save();
                 if(Running()!=null)await Start(opt.profile);
                 Info("Правила сохранены.");
             });
@@ -1421,6 +1543,12 @@ class App {
                 Find<Button>("TestBtn").Click+=delegate{Run(Compare);};
                 Find<Button>("UpdateBtn").Click+=delegate{Run(()=>Check(false));};
                 Editor();Library();
+                Btn("NetBack").Click+=delegate{Page("Home");};
+                Btn("NetAgain").Click+=delegate{Run(Diagnostics);};
+                Btn("NetCopy").Click+=delegate{
+                    try{Clipboard.SetText(String.Join(Environment.NewLine,reportLines));Find<TextBlock>("NetSummary").Text="Отчёт скопирован";}
+                    catch(Exception e){Find<TextBlock>("NetSummary").Text=e.Message;}
+                };
                 Btn("Diagnostics").Click+=delegate{Run(Diagnostics);};
                 Toggle("Vpn",opt.vpn,x=>{opt.vpn=x;Find<CheckBox>("AutoClose").IsEnabled=!x;Run(WatchVpn);});
                 Find<CheckBox>("AutoClose").IsEnabled=!opt.vpn&&!opt.removed;

@@ -80,7 +80,7 @@
         <Button DockPanel.Dock="Right" Name="MaxBtn" Content="□" Padding="12,6" ToolTip="Развернуть или восстановить"/>
         <Button DockPanel.Dock="Right" Name="MinBtn" Content="─" Padding="11,6" ToolTip="Свернуть"/>
         <Image Name="Mark" Width="40" Height="40" Margin="5,0,10,0"/>
-        <TextBlock VerticalAlignment="Center" FontWeight="SemiBold" FontSize="21">RazZapret <Run Foreground="#A1A1AC" FontSize="13">  0.3.0</Run></TextBlock>
+        <TextBlock VerticalAlignment="Center" FontWeight="SemiBold" FontSize="21">RazZapret <Run Foreground="#A1A1AC" FontSize="13">  0.3.1</Run></TextBlock>
     </DockPanel>
     <ScrollViewer Name="Viewport" PanningMode="VerticalOnly" CanContentScroll="False" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
     <Grid Name="Body" Margin="4,4,4,6" MaxWidth="1250" VerticalAlignment="Center">
@@ -115,10 +115,11 @@
                             </Grid>
                         </Grid>
                         <TextBlock Name="Status" FontSize="24" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+                        <TextBlock Name="Protocol" Foreground="#D0D0DC" FontSize="13" TextAlignment="Center" TextWrapping="Wrap" Margin="4,4"/>
                         <TextBlock Name="VersionLabel" Foreground="#ADADB3" HorizontalAlignment="Center" Margin="0,3,0,10"/>
                         <UniformGrid Columns="2">
                             <Button Name="StartBtn" Background="#39E997" Foreground="#052919" FontSize="16" Padding="8,14" Content="▶    Запустить"/>
-                            <Button Name="TestBtn" Content="Сравнить BAT" FontSize="16" Padding="8,14"/>
+                            <Button Name="TestBtn" Background="#FFCA42" Foreground="#231904" Content="Сравнить BAT" FontSize="16" Padding="8,14"/>
                         </UniformGrid>
                         <UniformGrid Columns="2" Margin="0,5,0,0"><Button Name="Choose" Content="Профиль"/><Button Name="Saved" Content="Мои профили"/></UniformGrid>
                         <ComboBox Name="Profile" Visibility="Collapsed"/>
@@ -150,7 +151,7 @@
         <Button Name="AddApp" DockPanel.Dock="Right" Content="＋ Добавить приложение" Foreground="#52E4A1"/>
         <TextBlock Text="Мои ярлыки" FontWeight="SemiBold" FontSize="18" VerticalAlignment="Center"/>
     </DockPanel>
-    <TextBlock TextWrapping="Wrap" Margin="4,4,4,6" Foreground="#A9A9B6">Ярлыки сохраняются сразу. Запуск программы не меняет сетевые правила.</TextBlock>
+    <TextBlock TextWrapping="Wrap" Margin="4,4,4,6" Foreground="#A9A9B6">Нажми «Домены» у приложения, выбери режим и сохрани правила. Они действуют во всех программах.</TextBlock>
     <ScrollViewer MaxHeight="125" VerticalScrollBarVisibility="Auto"><StackPanel Name="Apps"/></ScrollViewer>
     <StackPanel Name="NetworkRules">
     <TextBlock FontSize="18" FontWeight="SemiBold" Margin="4,12,0,0">Правила сайтов</TextBlock>
@@ -177,6 +178,12 @@
         <Button Name="Back" Content="Отмена"/>
         <Button Name="Apply" Content="Сохранить правила" Background="#39E997" Foreground="#042019"/>
     </UniformGrid>
+</StackPanel>
+<StackPanel Name="Network" Visibility="Collapsed" MaxWidth="670" Margin="10">
+    <TextBlock FontSize="25" FontWeight="SemiBold" Text="Диагностика сети"/>
+    <TextBlock Name="NetSummary" Margin="0,6,0,15" Foreground="#BCBCC7" TextWrapping="Wrap"/>
+    <StackPanel Name="NetRows"/>
+    <UniformGrid Columns="3" Margin="0,14,0,0"><Button Name="NetBack" Content="Назад"/><Button Name="NetCopy" Content="Скопировать"/><Button Name="NetAgain" Content="Повторить" Background="#39E997" Foreground="#08291D"/></UniformGrid>
 </StackPanel>
 <StackPanel Name="Library" Visibility="Collapsed" Margin="8" MaxWidth="720">
     <TextBlock Text="Мои профили" FontWeight="SemiBold" FontSize="24"/>

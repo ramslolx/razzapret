@@ -1,5 +1,7 @@
 """RazZapret desktop client. Native services are installed and configured separately."""
 import math
+import os
+import shutil
 import plistlib
 import queue
 import re
@@ -142,6 +144,14 @@ def vpn():
     if MAC:
         return "(Connected)" in output("/usr/sbin/scutil", "--nc", "list") or bool(
             re.search(r"interface:\s+utun(?!50\b)\d+", output("/sbin/route", "-n", "get", "default")))
+    ip = shutil.which("ip")
+    if ip:
+        hits = 0
+        for address in ("1.1.1.1","52.0.0.1","142.250.0.1","208.67.222.222"):
+            route = output(ip,"-4","route","get",address)
+            if re.search(r"\bdev\s+(tun|wg|tap|tailscale|vpn|ppp|proton|amnezia|mullvad|sing-?box)",route,re.I):
+                hits += 1
+        return hits >= 3
     for path in Path("/sys/class/net").iterdir():
         if re.match(r"^(tun|wg|tap|tailscale|vpn|ppp|proton|amnezia|mullvad)", path.name, re.I):
             if (path / "operstate").read_text().strip() in {"unknown", "up"}:
@@ -159,12 +169,23 @@ def diagnose():
             continue
         try:
             start = time.monotonic()
-            req = urllib.request.Request("https://" + host, headers={"User-Agent": "RazZapret/0.3.0"})
+            req = urllib.request.Request("https://" + host, headers={"User-Agent": "RazZapret/0.3.1"})
             with urllib.request.urlopen(req, timeout=4):
                 lines.append(f"{host} · HTTPS ✓ {int(1000*(time.monotonic()-start))} мс")
         except OSError as err:
             lines.append(host + " · " + str(err)[:80])
-    lines.append("Проверка HTTPS не подтверждает голос. Для проверки UDP зайди в канал Discord.")
+    try:
+        packet = bytes.fromhex("000100002112a442") + os.urandom(12)
+        with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as sock:
+            sock.settimeout(2.2)
+            sock.connect(("stun.l.google.com",19302))
+            sock.send(packet)
+            reply=sock.recv(2048)
+            valid=reply[:2]==b"\x01\x01" and reply[4:20]==packet[4:]
+            lines.append("UDP · STUN ✓" if valid else "UDP · неожиданный ответ")
+    except OSError:
+        lines.append("UDP · нет ответа STUN")
+    lines.append("Для проверки голоса подключись к каналу Discord.")
     return "\n".join(lines)
 
 
@@ -191,7 +212,7 @@ class Launcher:
         self.testing = "--test-ui" in sys.argv
         self.service = None if self.testing else unit()
         self.running = active(self.service)
-        window.title("RazZapret 0.3.0")
+        window.title("RazZapret 0.3.1")
         window.geometry("630x735")
         window.minsize(465, 360)
         window.protocol("WM_DELETE_WINDOW", self.close)
@@ -240,7 +261,7 @@ class Launcher:
                 b.bind(event, lambda _, action=callback: action() if not self.busy else None)
             return b
 
-        label("RazZapret    0.3", 20)
+        label("RazZapret    0.3.1", 20)
         self.planet = tk.Canvas(main, bg=BG, height=92, highlightthickness=0)
         self.planet.pack(fill="x")
         self.phase, self.speed, self.blend = 0., 0., 0.
@@ -396,9 +417,18 @@ class Launcher:
         threading.Thread(target=background,daemon=True).start()
 
     def report(self,text):
-        if messagebox.askyesno("Диагностика сети",text+"\n\nСкопировать отчёт?"):
+        dialog=tk.Toplevel(self.window,bg=BG)
+        dialog.title("Диагностика сети")
+        tk.Label(dialog,text="Диагностика сети",font=("Helvetica",18,"bold"),fg=TEXT,bg=BG).pack(pady=12)
+        for line in text.splitlines():
+            tk.Label(dialog,text=line,bg=PANEL,fg=GREEN if "✓" in line else TEXT,
+                     wraplength=420,justify="left",anchor="w",padx=14,pady=9).pack(fill="x",padx=14,pady=3)
+        def copy():
             self.window.clipboard_clear()
             self.window.clipboard_append(text)
+            button.configure(text="Скопировано")
+        button=ttk.Button(dialog,text="Скопировать отчёт",command=copy)
+        button.pack(pady=12)
 
     def toggle(self):
         if self.paused:
