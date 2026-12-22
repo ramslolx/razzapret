@@ -14,7 +14,7 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Web.Script.Serialization;
 using System.Collections.Generic;
-[assembly: AssemblyVersion("0.3.3.0")]
+[assembly: AssemblyVersion("0.3.4.0")]
 class App {
     static string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"RazZapret");
     static string data = Path.Combine(root,"engine");
@@ -45,7 +45,7 @@ class App {
     static bool busy;
     static System.Threading.Mutex mutexHandle;
     static T Find<T>(string name) where T:class { return win.FindName(name) as T; }
-    static void Info(string s){Find<TextBlock>("Detail").Text=s; Find<TextBlock>("Info").Text=s; }
+    static void Info(string s){Find<TextBlock>("Info").Foreground=Paint(updateAvailable&&s.Contains("доступно обновление")?"#39E997":"#B8B8BF");Find<TextBlock>("Detail").Text=s; Find<TextBlock>("Info").Text=s; }
     static void Save(){
         File.WriteAllText(file+".tmp",json.Serialize(opt));
         if(File.Exists(file)) File.Replace(file+".tmp",file,null);
@@ -96,7 +96,9 @@ class App {
             for(int i=0;i<rings.Length;i++)rings[i].StrokeDashOffset=i%2==0?-52*phase/1.55:60*phase/2.1;
         };
         win.Closed+=delegate{timer.Stop();};
-        timer.Start();
+        var planet=Find<Grid>("Planet");
+        planet.IsVisibleChanged+=delegate{if(planet.IsVisible)timer.Start();else timer.Stop();};
+        if(planet.IsVisible)timer.Start();
     }
     static string Active(){
         using(var p=Running()){
@@ -116,6 +118,7 @@ class App {
         string protocol;
         Find<TextBlock>("Protocol").Text=bat==null?(active?"BAT неизвестен":"Выбран · "+opt.profile):
             bat+"   ·   "+(opt.protocols.TryGetValue(bat,out protocol)?protocol:"Протоколы не проверены");
+        Find<TextBlock>("Protocol").Foreground=Paint(bat!=null&&!opt.protocols.ContainsKey(bat)?"#FFC93C":"#D0D0DC");
         if(displayed==state)return;
         displayed=state;
         var color=comparing?Color.FromRgb(255,201,60):active?Color.FromRgb(57,233,151):Color.FromRgb(255,67,86);
@@ -196,7 +199,7 @@ class App {
     static async Task<int> Probe(string url){
         try{
             var req=(HttpWebRequest)WebRequest.Create(url);
-            req.UserAgent="RazZapret/0.3.3";
+            req.UserAgent="RazZapret/0.3.4";
             req.KeepAlive=false;
             req.AllowAutoRedirect=false;
             var task=req.GetResponseAsync();
@@ -316,7 +319,7 @@ class App {
     static async Task<bool> Update(bool install,bool launcher){
         string repo=launcher?"ramslolx/razzapret":"Flowseal/zapret-discord-youtube";
         using(var web=new Client()){
-            web.Headers["User-Agent"]="RazZapret/0.3.3";
+            web.Headers["User-Agent"]="RazZapret/0.3.4";
             string url="https://api.github.com/repos/"+repo+"/releases/latest";
             string raw=null;
             try{raw=await Task.Run(()=>web.DownloadString(url));}
@@ -326,12 +329,12 @@ class App {
             if(raw==null){
                 Info("Ждём сеть и повторяем запрос к GitHub…");
                 await Task.Delay(2500);
-                web.Headers["User-Agent"]="RazZapret/0.3.3";
+                web.Headers["User-Agent"]="RazZapret/0.3.4";
                 raw=await Task.Run(()=>web.DownloadString(url));
             }
             var release=json.Deserialize<Release>(raw);
             string version=release.tag_name.TrimStart('v');
-            if(new Version(version)<=new Version(launcher?"0.3.3":opt.version)) return false;
+            if(new Version(version)<=new Version(launcher?"0.3.4":opt.version)) return false;
             if(!install)return true;
             Btn("UpdateBtn").Content="Обновляем…";
             var asset=release.assets.Single(a=>launcher?a.name=="RazZapret.exe":a.name.EndsWith(".zip"));
@@ -388,6 +391,8 @@ class App {
             }catch(Exception e){messages.Add(title+" — "+e.Message);}
         }
         updateAvailable=pending;
+        if(pending)Btn("UpdateBtn").Foreground=Paint("#39E997");
+        else Btn("UpdateBtn").ClearValue(Control.ForegroundProperty);
         Btn("UpdateBtn").Content=pending?"Установить обновления":"Проверить обновления";
         string msg=messages.Count==0?"Установлены актуальные версии":String.Join("\n",messages);
         Info(msg);
@@ -859,7 +864,8 @@ class App {
             if(Running()!=null){paused=true;Stop();Info("VPN подключён. Zapret на паузе.");}
         }else if(paused){
             paused=false;
-            await Start(opt.profile);
+            try{await Start(opt.profile);}
+            catch{paused=Hold();if(!paused&&!win.IsVisible)ShowLauncher();throw;}
             Info("Профиль снова включён · "+opt.profile);
         }
         Status();
@@ -1619,11 +1625,66 @@ try {
         var box=Find<CheckBox>(name);box.IsChecked=value;
         box.Click+=delegate{set(box.IsChecked==true);Save();};
     }
+    static bool exitRequested;
+    static System.Windows.Forms.NotifyIcon tray;
+    static void ShowLauncher(){
+        win.Show();
+        if(win.WindowState==WindowState.Minimized)win.WindowState=WindowState.Normal;
+        win.Activate();
+        if(tray!=null)tray.Visible=false;
+    }
+    static void CloseLauncher(object sender,System.ComponentModel.CancelEventArgs e){
+        if(exitRequested||answer!=null)return;
+        if(opt.removed||!opt.ready){e.Cancel=busy;return;}
+        if(!opt.vpn){e.Cancel=busy;return;}
+        e.Cancel=true;
+        if(tray==null){
+            tray=new System.Windows.Forms.NotifyIcon{
+                Icon=System.Drawing.Icon.ExtractAssociatedIcon(Assembly.GetExecutingAssembly().Location),
+                Text="RazZapret · пауза при VPN",
+                ContextMenuStrip=new System.Windows.Forms.ContextMenuStrip()
+            };
+            tray.MouseClick+=(source,click)=>{
+                if(click.Button==System.Windows.Forms.MouseButtons.Left)ShowLauncher();
+            };
+            tray.ContextMenuStrip.Items.Add("Открыть",null,delegate{ShowLauncher();});
+            tray.ContextMenuStrip.Items.Add("Выйти",null,delegate{
+                if(busy){ShowLauncher();Info("Дождись завершения операции.");return;}
+                exitRequested=true;
+                win.Close();
+            });
+        }
+        tray.Visible=true;
+        win.Hide();
+    }
+    static void SetupTray(){
+        var signal=new System.Threading.EventWaitHandle(false,System.Threading.EventResetMode.AutoReset,"RazZapret-ShowWindow");
+        var wait=System.Threading.ThreadPool.RegisterWaitForSingleObject(signal,delegate{
+            win.Dispatcher.BeginInvoke(new Action(ShowLauncher));
+        },null,-1,false);
+        win.Closing+=CloseLauncher;
+        win.Closed+=delegate{
+            wait.Unregister(null);
+            signal.Dispose();
+            if(tray==null)return;
+            tray.Visible=false;
+            tray.ContextMenuStrip.Dispose();
+            tray.Icon.Dispose();
+            tray.Dispose();
+        };
+    }
     [STAThread] static void Main(string[] args){
         bool first;
         using(var mutex=new System.Threading.Mutex(true,"RazZapret-01",out first)){
             mutexHandle=mutex;
-            try{if(!first && !mutex.WaitOne(3000))return;}
+            try{
+                if(!first&&!mutex.WaitOne(3000)){
+                    System.Threading.EventWaitHandle signal;
+                    if(!args.Contains("--login")&&System.Threading.EventWaitHandle.TryOpenExisting("RazZapret-ShowWindow",out signal))
+                        using(signal)signal.Set();
+                    return;
+                }
+            }
             catch(System.Threading.AbandonedMutexException){ /* Previous instance exited unexpectedly. */ }
             try{
                 ServicePointManager.SecurityProtocol=SecurityProtocolType.Tls12;
@@ -1647,7 +1708,7 @@ try {
                 Toggle("AutoTest",opt.test,x=>opt.test=x);
                 Toggle("AutoClose",opt.close,x=>opt.close=x);
 
-                win.Closing+=(s,e)=>{e.Cancel=busy&&answer==null;};
+                SetupTray();
                 Find<Button>("CloseBtn").Click+=delegate{win.Close();};
                 Find<Button>("StartBtn").Click+=delegate{Run(async delegate{if(opt.removed){Restore();return;}if(paused){paused=false;Status();Info("Возврат отменён.");return;}if(Running()!=null){Stop();Info("Zapret остановлен");return;}Info("Запускаем "+opt.profile+"…");await Start(opt.profile);Info("Активен "+opt.profile);});};
                 Find<Button>("TestBtn").Click+=delegate{Run(Compare);};

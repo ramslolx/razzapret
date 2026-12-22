@@ -80,7 +80,7 @@
         <Button DockPanel.Dock="Right" Name="MaxBtn" Content="□" Padding="12,6" ToolTip="Развернуть или восстановить"/>
         <Button DockPanel.Dock="Right" Name="MinBtn" Content="─" Padding="11,6" ToolTip="Свернуть"/>
         <Image Name="Mark" Width="40" Height="40" Margin="5,0,10,0"/>
-        <TextBlock VerticalAlignment="Center" FontWeight="SemiBold" FontSize="21">RazZapret <Run Foreground="#A1A1AC" FontSize="13">  0.3.3</Run></TextBlock>
+        <TextBlock VerticalAlignment="Center" FontWeight="SemiBold" FontSize="21">RazZapret <Run Foreground="#A1A1AC" FontSize="13">  0.3.4</Run></TextBlock>
     </DockPanel>
     <ScrollViewer Name="Viewport" PanningMode="VerticalOnly" CanContentScroll="False" Grid.Row="1" VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled">
     <Grid Name="Body" Margin="4,4,4,6" MaxWidth="1250" VerticalAlignment="Center">
@@ -136,7 +136,7 @@
                         <CheckBox Name="AutoStart" Content="Включать Zapret при открытии вручную" ToolTip="Когда ты открываешь RazZapret сам, выбранный профиль запускается без нажатия кнопки «Запустить»."/>
                         <CheckBox Name="AutoUpdate" Content="Устанавливать обновления автоматически" ToolTip="Проверяем обновления один раз при открытии лаунчера. Можно проверить вручную. Если включено, новые версии RazZapret и Zapret установятся сами. Иначе покажем кнопку установки."/>
                         <CheckBox Name="AutoTest" Content="Подбирать лучший BAT раз в неделю" ToolTip="BAT — это набор настроек подключения. Если прошло 7 дней с прошлого сравнения, при следующем автозапуске проверим GitHub, Discord и YouTube с разными настройками и выберем лучшие. Связь может ненадолго прерываться."/>
-                        <CheckBox Name="Vpn" Content="Приостанавливать Zapret при VPN" ToolTip="Пока окно открыто, следим за активными VPN-адаптерами. Когда VPN отключится, вернём только тот профиль, который был включён. Автозакрытие окна при этом отключается."/>
+                        <CheckBox Name="Vpn" Content="Приостанавливать Zapret при VPN" ToolTip="При закрытии окно свернётся в трей. После отключения VPN вернётся запущенный ранее профиль. При снятой галочке фоновая проверка VPN выключена."/>
                         <CheckBox Name="AutoClose" Content="После запуска оставить Zapret в фоне" ToolTip="Если запуск и проверка обновлений прошли успешно, через 8 секунд закроется только окно. Zapret продолжит работать. Нажми в окне, чтобы отменить отсчёт."/>
                     </StackPanel>
                 </Border>
