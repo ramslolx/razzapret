@@ -14,7 +14,7 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Web.Script.Serialization;
 using System.Collections.Generic;
-[assembly: AssemblyVersion("0.3.4.0")]
+[assembly: AssemblyVersion("0.3.5.0")]
 class App {
     static string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"RazZapret");
     static string data = Path.Combine(root,"engine");
@@ -114,11 +114,13 @@ class App {
         button.Background=Paint(active?"#FF5265":"#39E997");
         Find<TextBlock>("VersionLabel").Text=opt.removed?"Лаунчер сохранён":"Zapret  "+opt.version;
         Find<TextBlock>("Status").Text=opt.removed?"Zapret удалён":comparing?"Проверка BAT":paused?"Пауза при VPN":active?"Zapret работает":"Остановлен";
-        var bat=active?Active():null;
-        string protocol;
-        Find<TextBlock>("Protocol").Text=bat==null?(active?"BAT неизвестен":"Выбран · "+opt.profile):
-            bat+"   ·   "+(opt.protocols.TryGetValue(bat,out protocol)?protocol:"Протоколы не проверены");
-        Find<TextBlock>("Protocol").Foreground=Paint(bat!=null&&!opt.protocols.ContainsKey(bat)?"#FFC93C":"#D0D0DC");
+        string bat=active?Active():opt.profile;
+        var label=Find<TextBlock>("Protocol");
+        string protocol=null;
+        bool checkedBefore=bat!=null && opt.protocols.TryGetValue(bat,out protocol);
+        label.Text=opt.removed?"":bat==null?"BAT неизвестен":
+            (active?"":"Выбран · ")+bat+"   ·   "+(checkedBefore?"Последняя проверка · "+protocol:"Протоколы не проверены");
+        label.Foreground=Paint(bat!=null&&!checkedBefore?"#FFC93C":"#D0D0DC");
         if(displayed==state)return;
         displayed=state;
         var color=comparing?Color.FromRgb(255,201,60):active?Color.FromRgb(57,233,151):Color.FromRgb(255,67,86);
@@ -144,8 +146,24 @@ class App {
         if(!restarting)Status();
     }
     static bool restarting;
+    static void RestoreResults(){
+        string report=Path.Combine(root,"results.txt");
+        if(opt.protocols.Count>0||opt.last==default(DateTime)||!File.Exists(report))return;
+        try{
+            if(Math.Abs((File.GetLastWriteTimeUtc(report)-opt.last.ToUniversalTime()).TotalSeconds)>60)return;
+            foreach(string line in File.ReadLines(report)){
+                var fields=line.Split(new[]{" · "},StringSplitOptions.None);
+                if(fields.Length!=3||!fields[1].StartsWith("TCP "))continue;
+                int end=fields[0].LastIndexOf("  ",StringComparison.Ordinal);
+                if(end<1)continue;
+                string name=fields[0].Substring(0,end);
+                if(profile.Items.Contains(name))opt.protocols[name]=fields[1];
+            }
+        }catch(IOException){}catch(UnauthorizedAccessException){}
+    }
     static void Profiles(){
         profile.ItemsSource=Directory.GetFiles(data,"general*.bat").Select(x=>Path.GetFileName(x)).OrderBy(x=>x).ToArray();
+        RestoreResults();
         profile.SelectedItem=opt.profile;
         if(profile.SelectedIndex<0) profile.SelectedItem="general.bat";
     }
@@ -199,7 +217,7 @@ class App {
     static async Task<int> Probe(string url){
         try{
             var req=(HttpWebRequest)WebRequest.Create(url);
-            req.UserAgent="RazZapret/0.3.4";
+            req.UserAgent="RazZapret/0.3.5";
             req.KeepAlive=false;
             req.AllowAutoRedirect=false;
             var task=req.GetResponseAsync();
@@ -319,7 +337,7 @@ class App {
     static async Task<bool> Update(bool install,bool launcher){
         string repo=launcher?"ramslolx/razzapret":"Flowseal/zapret-discord-youtube";
         using(var web=new Client()){
-            web.Headers["User-Agent"]="RazZapret/0.3.4";
+            web.Headers["User-Agent"]="RazZapret/0.3.5";
             string url="https://api.github.com/repos/"+repo+"/releases/latest";
             string raw=null;
             try{raw=await Task.Run(()=>web.DownloadString(url));}
@@ -329,12 +347,12 @@ class App {
             if(raw==null){
                 Info("Ждём сеть и повторяем запрос к GitHub…");
                 await Task.Delay(2500);
-                web.Headers["User-Agent"]="RazZapret/0.3.4";
+                web.Headers["User-Agent"]="RazZapret/0.3.5";
                 raw=await Task.Run(()=>web.DownloadString(url));
             }
             var release=json.Deserialize<Release>(raw);
             string version=release.tag_name.TrimStart('v');
-            if(new Version(version)<=new Version(launcher?"0.3.4":opt.version)) return false;
+            if(new Version(version)<=new Version(launcher?"0.3.5":opt.version)) return false;
             if(!install)return true;
             Btn("UpdateBtn").Content="Обновляем…";
             var asset=release.assets.Single(a=>launcher?a.name=="RazZapret.exe":a.name.EndsWith(".zip"));
@@ -995,7 +1013,7 @@ class App {
             Run(async delegate{
                 Page("Home");
                 SaveRules();
-                opt.protocols.Clear();Save();
+                Save();
                 if(Running()!=null)await Start(opt.profile);
                 Info("Правила сохранены.");
             });
