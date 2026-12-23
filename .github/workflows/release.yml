@@ -1,4 +1,4 @@
-name: Release 0.4 Beta 1
+name: Release 0.4
 on:
   push:
     branches: [main]
@@ -15,6 +15,9 @@ jobs:
       - run: |
           ./build.ps1
           Copy-Item ../RazZapret.exe ./RazZapret.exe
+      - name: Check update channels and settings
+        shell: powershell
+        run: ./update-tests.ps1
       - name: Check shortcut, close countdown and console visibility
         shell: powershell
         run: ./windows-smoke.ps1
@@ -34,9 +37,9 @@ jobs:
         with:
           path: packages
           merge-multiple: true
-      - name: Publish RazZapret 0.4 Beta 1
+      - name: Publish RazZapret 0.4
         run: |
           zip -j packages/browser-cache.zip browser-cache/*
-          gh release create v0.4.0-beta.1 packages/browser-cache.zip packages/RazZapret.exe packages/RazZapret-Linux-x64.tar.gz packages/RazZapret-macOS-arm64.zip --target "$GITHUB_SHA" --title "RazZapret 0.4 Beta 1" --notes-file RELEASE.md --prerelease --latest=false
+          gh release create v0.4.0 packages/browser-cache.zip packages/RazZapret.exe packages/RazZapret-Linux-x64.tar.gz packages/RazZapret-macOS-arm64.zip --target "$GITHUB_SHA" --title "RazZapret 0.4" --notes-file RELEASE.md --latest
         env:
           GH_TOKEN: ${{ github.token }}

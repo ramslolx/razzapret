@@ -80,7 +80,7 @@
         <Button DockPanel.Dock="Right" Name="MaxBtn" Content="□" Padding="12,6" ToolTip="Развернуть или восстановить"/>
         <Button DockPanel.Dock="Right" Name="MinBtn" Content="─" Padding="11,6" ToolTip="Свернуть"/>
         <Image Name="Mark" Width="40" Height="40" Margin="5,0,10,0"/>
-        <TextBlock VerticalAlignment="Center" FontWeight="SemiBold" FontSize="21">RazZapret <Run Foreground="#A1A1AC" FontSize="13">  0.4 Beta 1</Run></TextBlock>
+        <TextBlock VerticalAlignment="Center" FontWeight="SemiBold" FontSize="21">RazZapret <Run Foreground="#A1A1AC" FontSize="13">  0.4</Run></TextBlock>
     </DockPanel>
     <ScrollViewer Name="Viewport" PanningMode="VerticalOnly" CanContentScroll="False" Grid.Row="1" VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled">
     <Grid Name="Body" Margin="4,4,4,6" MaxWidth="1250" VerticalAlignment="Center">
@@ -135,6 +135,13 @@
                         <CheckBox Name="WindowsStart" Content="Включать Zapret при входе в Windows" ToolTip="После входа в свою учётную запись Windows ты сразу получишь работающий профиль. Для этого создаётся задание RazZapret в планировщике Windows."/>
                         <CheckBox Name="AutoStart" Content="Включать Zapret при открытии вручную" ToolTip="Когда ты открываешь RazZapret сам, выбранный профиль запускается без нажатия кнопки «Запустить»."/>
                         <CheckBox Name="AutoUpdate" Content="Устанавливать обновления автоматически" ToolTip="Проверяем обновления один раз при открытии лаунчера. Можно проверить вручную. Если включено, новые версии RazZapret и Zapret установятся сами. Иначе покажем кнопку установки."/>
+                        <Button Name="BetaButton" Content="Бета-версии   ▾" Padding="8,6" Margin="8,3" ToolTip="Показать или скрыть настройки предварительных обновлений."/>
+                        <Border Name="BetaPanel" Height="0" Opacity="0" IsEnabled="False" ClipToBounds="True" Margin="8,0" Background="#1B1B20" CornerRadius="12">
+                            <StackPanel Name="BetaItems">
+                                <CheckBox Name="BetaZapret" Content="Получать бета-обновления Zapret" ToolTip="Включает тестовые версии движка Zapret, включая RC и Pre-release. Лаунчер обновляется отдельно."/>
+                                <CheckBox Name="BetaLauncher" Content="Получать бета-обновления RazZapret" ToolTip="Включает бета-версии, RC и Pre-release лаунчера. На обновления движка не влияет."/>
+                            </StackPanel>
+                        </Border>
                         <CheckBox Name="AutoTest" Content="Подбирать лучший BAT раз в неделю" ToolTip="BAT — это набор настроек подключения. Если прошло 7 дней с прошлого сравнения, при следующем автозапуске проверим GitHub, Discord и YouTube с разными настройками и выберем лучшие. Связь может ненадолго прерываться."/>
                         <CheckBox Name="Vpn" Content="Приостанавливать Zapret при VPN" ToolTip="При закрытии окно свернётся в трей. После отключения VPN вернётся запущенный ранее профиль. При снятой галочке фоновая проверка VPN выключена."/>
                         <CheckBox Name="AutoClose" Content="После запуска оставить Zapret в фоне" ToolTip="Если запуск и проверка обновлений прошли успешно, через 8 секунд закроется только окно. Zapret продолжит работать. Нажми в окне, чтобы отменить отсчёт."/>
@@ -149,7 +156,7 @@
     <TextBlock FontSize="26" FontWeight="SemiBold" Margin="3,0">Сайты и приложения</TextBlock>
     <Border CornerRadius="16" Background="#151518" Padding="12" Margin="0,12,0,4">
       <StackPanel>
-        <TextBlock Text="Приложения и игры" FontWeight="SemiBold" FontSize="18" Margin="4,0,0,6"/>
+        <TextBlock FontWeight="SemiBold" FontSize="18" Margin="4,0,0,6">Приложения и игры <Run Foreground="#FF535F" FontSize="13" FontWeight="Bold"> BETA</Run></TextBlock>
         <Button Name="CacheSites" Content="Кэш сайтов · скопировать домены" ToolTip="Скопировать адреса для расширения RazZapret в Chrome или Edge"/>
         <Button Name="AddApp" Content="＋ EXE или ярлык" Foreground="#52E4A1" ToolTip="Выбери EXE, простой ярлык Windows или URL игры Steam"/>
         <TextBlock TextWrapping="Wrap" Margin="4,6,4,10" Foreground="#B0B0BD">«По EXE» ограничивает действия BAT выбранными программами. Применяются фильтры самого BAT. Для игры выбери её EXE. Сохрани правила.</TextBlock>

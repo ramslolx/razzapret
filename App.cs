@@ -14,7 +14,7 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Web.Script.Serialization;
 using System.Collections.Generic;
-[assembly: AssemblyVersion("0.4.0.1")]
+[assembly: AssemblyVersion("0.4.0.2")]
 class App {
     static string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"RazZapret");
     static string data = Path.Combine(root,"engine");
@@ -38,7 +38,7 @@ class App {
         public bool removed=false;
         public bool githubInitialized=false;
         public bool ready=false, shortcutAsked=false;
-        public bool launch=true, update=false, test=true, close=false;
+        public bool launch=true, update=true, betaZapret=false, betaLauncher=false, test=true, close=false;
         public DateTime last=DateTime.UtcNow;
     }
     static Options opt=new Options();
@@ -240,7 +240,7 @@ class App {
     static async Task<int> Probe(string url){
         try{
             var req=(HttpWebRequest)WebRequest.Create(url);
-            req.UserAgent="RazZapret/0.4.0-beta.1";
+            req.UserAgent="RazZapret/0.4.0";
             req.KeepAlive=false;
             req.AllowAutoRedirect=false;
             var task=req.GetResponseAsync();
@@ -295,6 +295,7 @@ class App {
     }
     public class Release {
         public string tag_name {get;set;}
+        public bool prerelease {get;set;}
         public bool draft {get;set;}
         public Asset[] assets {get;set;}
     }
@@ -358,42 +359,55 @@ class App {
         if(active)await Start(opt.profile);
         throw new IOException("Обновление отменено. "+failure.Message);
     }
-    static bool NewerLauncher(string tag){
-        var parts=tag.TrimStart('v').Split('-');
-        int order=new Version(parts[0]).CompareTo(new Version("0.4.0"));
-        if(order!=0)return order>0;
-        return parts.Length==1||parts[1].StartsWith("rc.")||int.Parse(parts[1].Split('.')[1])>1;
+    const string LauncherTag="0.4.0";
+    // Compare the numeric version first, then alpha < beta < rc < stable.
+    static Version Rank(string tag){
+        var m=System.Text.RegularExpressions.Regex.Match(tag??"",
+            @"(?i)^v?(\d+)\.(\d+)(?:\.(\d+))?(?:[-.]?(alpha|beta|pre|rc)[.-]?(\d{0,6}))?$");
+        int major,minor,patch;
+        if(!m.Success||!int.TryParse(m.Groups[1].Value,out major)||!int.TryParse(m.Groups[2].Value,out minor)||
+           !int.TryParse(m.Groups[3].Success?m.Groups[3].Value:"0",out patch))return null;
+        string stage=m.Groups[4].Value.ToLowerInvariant();
+        int weight=stage==""?3:stage=="rc"?2:stage=="alpha"?0:1;
+        return new Version(major,minor,patch,weight*1000000+int.Parse("0"+m.Groups[5].Value));
+    }
+    static bool Matches(Asset asset,bool launcher){
+        return asset!=null && asset.name!=null && (launcher?asset.name=="RazZapret.exe":asset.name.EndsWith(".zip",StringComparison.OrdinalIgnoreCase));
+    }
+    static Release Candidate(Release[] releases,bool launcher,bool beta,string installed){
+        var current=Rank(installed);
+        if(current==null)throw new InvalidDataException("Неизвестная версия "+installed);
+        return releases.Where(r=>r!=null&&!r.draft&&r.assets!=null&&r.assets.Count(a=>Matches(a,launcher))==1)
+            .Select(r=>new {release=r,rank=Rank(r.tag_name)})
+            .Where(x=>x.rank!=null&&x.rank>current&&(beta||(!x.release.prerelease&&x.rank.Revision==3000000)))
+            .OrderByDescending(x=>x.rank).ThenBy(x=>x.release.prerelease)
+            .Select(x=>x.release).FirstOrDefault();
     }
     static bool updateAvailable;
     static async Task<bool> Update(bool install,bool launcher){
         string repo=launcher?"ramslolx/razzapret":"Flowseal/zapret-discord-youtube";
         using(var web=new Client()){
-            web.Headers["User-Agent"]="RazZapret/0.4.0-beta.1";
-            string url="https://api.github.com/repos/"+repo+(launcher?"/releases?per_page=50":"/releases/latest");
+            web.Headers["User-Agent"]="RazZapret/0.4.0";
+            bool beta=launcher?opt.betaLauncher:opt.betaZapret;
+            string url="https://api.github.com/repos/"+repo+(beta?"/releases?per_page=30":"/releases/latest");
             string raw=null;
             try{raw=await Task.Run(()=>web.DownloadString(url));}
             catch(WebException e){
+                if(e.Response is HttpWebResponse && ((HttpWebResponse)e.Response).StatusCode==HttpStatusCode.NotFound && !beta)return false;
                 if(e.Response!=null)throw;
             }
             if(raw==null){
                 Info("Ждём сеть и повторяем запрос к GitHub…");
                 await Task.Delay(2500);
-                web.Headers["User-Agent"]="RazZapret/0.4.0-beta.1";
+                web.Headers["User-Agent"]="RazZapret/0.4.0";
                 raw=await Task.Run(()=>web.DownloadString(url));
             }
-            Release release;
-            if(launcher){
-                release=json.Deserialize<Release[]>(raw).FirstOrDefault(item=>!item.draft &&
-                    item.assets!=null && item.assets.Any(binary=>binary.name=="RazZapret.exe") &&
-                    System.Text.RegularExpressions.Regex.IsMatch(item.tag_name,@"^v\d+\.\d+\.\d+(-(beta|rc)\.\d+)?$"));
-                if(release==null||!NewerLauncher(release.tag_name))return false;
-            }else{
-                release=json.Deserialize<Release>(raw);
-                if(new Version(release.tag_name.TrimStart('v'))<=new Version(opt.version))return false;
-            }
+            var releases=beta?json.Deserialize<Release[]>(raw):new[]{json.Deserialize<Release>(raw)};
+            var release=Candidate(releases,launcher,beta,launcher?LauncherTag:opt.version);
+            if(release==null)return false;
             if(!install)return true;
             Btn("UpdateBtn").Content="Обновляем…";
-            var asset=release.assets.Single(a=>launcher?a.name=="RazZapret.exe":a.name.EndsWith(".zip"));
+            var asset=release.assets.Single(a=>Matches(a,launcher));
             if(!asset.browser_download_url.StartsWith("https://github.com/"+repo+"/releases/download/",StringComparison.OrdinalIgnoreCase)) throw new Exception("Неизвестный источник");
             byte[] bytes=await Task.Run(()=>web.DownloadData(asset.browser_download_url));
             using(var sha=SHA256.Create()){
@@ -541,7 +555,7 @@ class App {
         scale.BeginAnimation(ScaleTransform.ScaleYProperty,expand);
         ripple.BeginAnimation(UIElement.OpacityProperty,new DoubleAnimation(.65,0,TimeSpan.FromSeconds(2.7)){
             RepeatBehavior=RepeatBehavior.Forever});
-        foreach(var id in new[]{"Vpn","AutoStart","WindowsStart","AutoUpdate","AutoTest","AutoClose"}){
+        foreach(var id in new[]{"Vpn","AutoStart","WindowsStart","AutoUpdate","BetaZapret","BetaLauncher","AutoTest","AutoClose"}){
             var box=Find<CheckBox>(id);
             box.ToolTip=new ToolTip{Content=new TextBlock{Text=(string)box.ToolTip,MaxWidth=315,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(6)}};
             ToolTipService.SetInitialShowDelay(box,230);ToolTipService.SetShowDuration(box,30000);
@@ -1754,6 +1768,33 @@ try {
         catch(Exception ex){Info(ex.Message);}
         finally{busy=false;Find<FrameworkElement>("Home").IsEnabled=true;Status();}
     }
+    static void ResetPending(){
+        updateAvailable=false;
+        Btn("UpdateBtn").ClearValue(Control.ForegroundProperty);
+        Btn("UpdateBtn").Content="Проверить обновления";
+        Info("Канал изменён. Проверь обновления заново.");
+    }
+    static void SetupBeta(){
+        Toggle("BetaZapret",opt.betaZapret,x=>{opt.betaZapret=x;ResetPending();});
+        Toggle("BetaLauncher",opt.betaLauncher,x=>{opt.betaLauncher=x;ResetPending();});
+        var panel=Find<Border>("BetaPanel");
+        var inner=Find<StackPanel>("BetaItems");
+        var button=Btn("BetaButton");
+        button.Click+=delegate{
+            bool open=!panel.IsEnabled;
+            panel.IsEnabled=open;
+            button.Content=open?"Бета-версии   ▴":"Бета-версии   ▾";
+            inner.Measure(new System.Windows.Size(Math.Max(1,button.ActualWidth-16),double.PositiveInfinity));
+            double from=panel.ActualHeight;
+            double target=open?inner.DesiredSize.Height:0;
+            panel.BeginAnimation(FrameworkElement.HeightProperty,null);
+            panel.Height=open?double.NaN:0;
+            var slide=new DoubleAnimation(from,target,TimeSpan.FromMilliseconds(230)){
+                FillBehavior=FillBehavior.Stop,EasingFunction=new CubicEase{EasingMode=EasingMode.EaseInOut}};
+            panel.BeginAnimation(FrameworkElement.HeightProperty,slide);
+            panel.BeginAnimation(UIElement.OpacityProperty,new DoubleAnimation(panel.Opacity,open?1:0,TimeSpan.FromMilliseconds(190)));
+        };
+    }
     static void Toggle(string name,bool value,Action<bool> set){
         var box=Find<CheckBox>(name);box.IsChecked=value;
         box.Click+=delegate{set(box.IsChecked==true);Save();};
@@ -1839,6 +1880,7 @@ try {
                 LoginControl();
                 Toggle("AutoStart",opt.launch,x=>opt.launch=x);
                 Toggle("AutoUpdate",opt.update,x=>opt.update=x);
+                SetupBeta();
                 Toggle("AutoTest",opt.test,x=>opt.test=x);
                 Toggle("AutoClose",opt.close,x=>opt.close=x);
 

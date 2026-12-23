@@ -169,7 +169,7 @@ def diagnose():
             continue
         try:
             start = time.monotonic()
-            req = urllib.request.Request("https://" + host, headers={"User-Agent": "RazZapret/0.4.0-beta.1"})
+            req = urllib.request.Request("https://" + host, headers={"User-Agent": "RazZapret/0.4.0"})
             with urllib.request.urlopen(req, timeout=4):
                 lines.append(f"{host} · HTTPS ✓ {int(1000*(time.monotonic()-start))} мс")
         except OSError as err:
@@ -212,7 +212,7 @@ class Launcher:
         self.testing = "--test-ui" in sys.argv
         self.service = None if self.testing else unit()
         self.running = active(self.service)
-        window.title("RazZapret 0.4 Beta 1")
+        window.title("RazZapret 0.4")
         window.geometry("630x735")
         window.minsize(465, 360)
         window.protocol("WM_DELETE_WINDOW", self.close)
@@ -258,7 +258,7 @@ class Launcher:
                 b.bind(event, lambda _, action=callback: action() if not self.busy else None)
             return b
 
-        label("RazZapret    0.4 Beta 1", 20)
+        label("RazZapret    0.4", 20)
         self.planet = tk.Canvas(main, bg=BG, height=92, highlightthickness=0)
         self.planet.pack(fill="x")
         self.phase, self.speed, self.blend = 0., 0., 0.
