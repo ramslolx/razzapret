@@ -1,4 +1,4 @@
-name: Release
+name: Release 0.4 Beta 1
 on:
   push:
     branches: [main]
