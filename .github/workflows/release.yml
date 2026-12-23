@@ -34,8 +34,9 @@ jobs:
         with:
           path: packages
           merge-multiple: true
-      - name: Publish RazZapret 0.3.5
+      - name: Publish RazZapret 0.4 Beta 1
         run: |
-          gh release create v0.3.5 packages/RazZapret.exe packages/RazZapret-Linux-x64.tar.gz packages/RazZapret-macOS-arm64.zip --target "$GITHUB_SHA" --title "RazZapret 0.3.5" --notes-file README.md --latest
+          zip -j packages/browser-cache.zip browser-cache/*
+          gh release create v0.4.0-beta.1 packages/browser-cache.zip packages/RazZapret.exe packages/RazZapret-Linux-x64.tar.gz packages/RazZapret-macOS-arm64.zip --target "$GITHUB_SHA" --title "RazZapret 0.4 Beta 1" --notes-file RELEASE.md --prerelease --latest=false
         env:
           GH_TOKEN: ${{ github.token }}

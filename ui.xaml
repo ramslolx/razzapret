@@ -80,7 +80,7 @@
         <Button DockPanel.Dock="Right" Name="MaxBtn" Content="□" Padding="12,6" ToolTip="Развернуть или восстановить"/>
         <Button DockPanel.Dock="Right" Name="MinBtn" Content="─" Padding="11,6" ToolTip="Свернуть"/>
         <Image Name="Mark" Width="40" Height="40" Margin="5,0,10,0"/>
-        <TextBlock VerticalAlignment="Center" FontWeight="SemiBold" FontSize="21">RazZapret <Run Foreground="#A1A1AC" FontSize="13">  0.3.5</Run></TextBlock>
+        <TextBlock VerticalAlignment="Center" FontWeight="SemiBold" FontSize="21">RazZapret <Run Foreground="#A1A1AC" FontSize="13">  0.4 Beta 1</Run></TextBlock>
     </DockPanel>
     <ScrollViewer Name="Viewport" PanningMode="VerticalOnly" CanContentScroll="False" Grid.Row="1" VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled">
     <Grid Name="Body" Margin="4,4,4,6" MaxWidth="1250" VerticalAlignment="Center">
@@ -150,8 +150,9 @@
     <Border CornerRadius="16" Background="#151518" Padding="12" Margin="0,12,0,4">
       <StackPanel>
         <TextBlock Text="Приложения и игры" FontWeight="SemiBold" FontSize="18" Margin="4,0,0,6"/>
+        <Button Name="CacheSites" Content="Кэш сайтов · скопировать домены" ToolTip="Скопировать адреса для расширения RazZapret в Chrome или Edge"/>
         <Button Name="AddApp" Content="＋ EXE или ярлык" Foreground="#52E4A1" ToolTip="Выбери EXE, простой ярлык Windows или URL игры Steam"/>
-        <TextBlock TextWrapping="Wrap" Margin="4,6,4,10" Foreground="#B0B0BD">Ярлык запускает приложение. Правила общие для всех программ и работают только с доменами. Прямые подключения по IP, например в Telegram и играх, могут не измениться.</TextBlock>
+        <TextBlock TextWrapping="Wrap" Margin="4,6,4,10" Foreground="#B0B0BD">«По EXE» ограничивает действия BAT выбранными программами. Применяются фильтры самого BAT. Для игры выбери её EXE. Сохрани правила.</TextBlock>
         <ScrollViewer Name="AppsScroll" MaxHeight="210" VerticalScrollBarVisibility="Hidden"><StackPanel Name="Apps"/></ScrollViewer>
       </StackPanel>
     </Border>
@@ -170,11 +171,13 @@
     </Border>
     <UniformGrid Columns="2" Margin="0,5,0,0">
         <Button Name="Include" Content="＋  Через Zapret" Foreground="#52E4A1" Background="#123328"/>
-        <Button Name="Exclude" Content="＋  В обход Zapret" Foreground="#FF919B" Background="#371C24"/>
+        <Button Name="Exclude" Content="＋  Без Zapret" Foreground="#FF919B" Background="#371C24"/>
     </UniformGrid>
-    <TextBlock Name="RuleHelp" Margin="5,4,5,7" Foreground="#ACACBA" FontSize="13" TextWrapping="Wrap">Например, youtube.com. IP и подсети можно добавить в обход.</TextBlock>
+    <TextBlock Name="RuleHelp" Margin="5,4,5,7" Foreground="#ACACBA" FontSize="13" TextWrapping="Wrap">Например, youtube.com. Для IP и подсетей выбери «Без Zapret».</TextBlock>
+    <DockPanel><Button Name="ToggleRules" DockPanel.Dock="Right" Content="Полный список" Padding="10,5"/>
     <TextBlock Name="Count" Margin="4,4,0,5" FontWeight="SemiBold" FontSize="16"/>
-    <ScrollViewer MaxHeight="137" VerticalScrollBarVisibility="Hidden"><StackPanel Name="CustomRules"/></ScrollViewer>
+    </DockPanel>
+    <ScrollViewer Name="RulesScroll" MaxHeight="137" VerticalScrollBarVisibility="Hidden"><StackPanel Name="CustomRules"/></ScrollViewer>
     </StackPanel>
     <UniformGrid Columns="2" Margin="0,12,0,0">
         <Button Name="Back" Content="Отмена"/>

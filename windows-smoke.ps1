@@ -1,4 +1,4 @@
-﻿$ErrorActionPreference="Stop"
+$ErrorActionPreference="Stop"
 Add-Type -AssemblyName PresentationFramework
 $a=[Reflection.Assembly]::LoadFile((Resolve-Path RazZapret.exe).Path)
 $t=$a.GetType("App")

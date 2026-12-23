@@ -14,7 +14,7 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Web.Script.Serialization;
 using System.Collections.Generic;
-[assembly: AssemblyVersion("0.3.5.0")]
+[assembly: AssemblyVersion("0.4.0.1")]
 class App {
     static string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"RazZapret");
     static string data = Path.Combine(root,"engine");
@@ -32,6 +32,8 @@ class App {
         public string activeBat;
         public long activeSince;
         public string profile="general.bat", version="2.0.0";
+        public List<string> selectedExe=new List<string>();
+        public List<string> manualDomains=new List<string>();
         public List<string> shortcuts=new List<string>();
         public bool removed=false;
         public bool githubInitialized=false;
@@ -113,7 +115,7 @@ class App {
         button.Content=opt.removed?"Установить Zapret":paused?"Отменить возврат":active?"Отключить":"Запустить";
         button.Background=Paint(active?"#FF5265":"#39E997");
         Find<TextBlock>("VersionLabel").Text=opt.removed?"Лаунчер сохранён":"Zapret  "+opt.version;
-        Find<TextBlock>("Status").Text=opt.removed?"Zapret удалён":comparing?"Проверка BAT":paused?"Пауза при VPN":active?"Zapret работает":"Остановлен";
+        Find<TextBlock>("Status").Text=opt.removed?"Zapret удалён":comparing?"Проверка BAT":paused?"Пауза при VPN":active?(filtering?"Zapret · только выбранные EXE":"Zapret работает"):"Остановлен";
         string bat=active?Active():opt.profile;
         var label=Find<TextBlock>("Protocol");
         string protocol=null;
@@ -143,6 +145,8 @@ class App {
     static void Stop(){
         var p=Running();
         if(p!=null){p.Kill();p.WaitForExit();}
+        filtering=false;
+        ownerReader=null;
         if(!restarting)Status();
     }
     static bool restarting;
@@ -176,7 +180,10 @@ class App {
         source=System.Text.RegularExpressions.Regex.Replace(source,@"(?im)^[ \t]*call service\.bat check_updates[ \t]*\r?$","");
         return launch.Replace(source,"start \"\" /b ");
     }
-    static async Task RunProfile(string script){
+    static Task RunProfile(string script){return LaunchProfile(script,null);}
+    static bool filtering;
+    static Task ownerReader;
+    static async Task LaunchProfile(string script,HashSet<string> allowed){
         string temp=Path.Combine(data,"rz-"+Guid.NewGuid().ToString("N")+".cmd");
         try{
             File.WriteAllText(temp,script,new System.Text.UTF8Encoding(false));
@@ -185,7 +192,15 @@ class App {
                 WorkingDirectory=data,UseShellExecute=false,CreateNoWindow=true,
                 WindowStyle=ProcessWindowStyle.Hidden};
             psi.EnvironmentVariables["NO_UPDATE_CHECK"]="1";
+            psi.RedirectStandardInput=psi.RedirectStandardOutput=allowed!=null;
             using(var proc=Process.Start(psi)){
+                if(allowed!=null){
+                    var output=proc.StandardOutput;
+                    var input=proc.StandardInput;
+                    ownerReader=Task.Run(()=>ExeFilter.Serve(output,input,allowed)).ContinueWith(task=>{
+                        if(task.IsFaulted)win.Dispatcher.BeginInvoke(new Action(()=>Info("Сбой проверки EXE. Перезапусти профиль.")));
+                    });
+                }
                 if(!await Task.Run(()=>proc.WaitForExit(15000))){
                     if(!proc.HasExited)proc.Kill();
                     proc.WaitForExit();
@@ -201,12 +216,20 @@ class App {
            name.IndexOfAny("&|<>^%!\"".ToCharArray())>=0) throw new Exception("Проверьте выбранный BAT");
         string script=BackgroundProfile(File.ReadAllText(Path.Combine(data,name)));
         if(Outside())throw new Exception("Уже работает другая копия Zapret. Открой «Старые версии и кэш».");
+        HashSet<string> allowed=null;
+        if(opt.selectedExe.Count>0){
+            allowed=new HashSet<string>(opt.selectedExe.Where(path=>opt.shortcuts.Contains(path)&&LocalExe(path)),StringComparer.OrdinalIgnoreCase);
+            if(allowed.Count==0)throw new IOException("Выбранные EXE недоступны.");
+            script=ExeFilter.Prepare(script,Path.Combine(data,"lua","rz-owner.lua"));
+        }
         restarting=true;
         try{Stop();}finally{restarting=false;}
-        await RunProfile(script);
+        await LaunchProfile(script,allowed);
+        filtering=allowed!=null;
         await Task.Delay(1500);
         for(int i=0;i<6 && Running()==null;i++)await Task.Delay(250);
         if(Running()==null) throw new Exception("Не удалось запустить "+name+". Откройте диагностику в меню Zapret.");
+        if(filtering&&ownerReader.IsCompleted){Stop();throw new IOException("Сбой связи с фильтром EXE.");}
         using(var current=Running()){
             opt.activeBat=name;
             opt.activeSince=current.StartTime.ToUniversalTime().Ticks;
@@ -217,7 +240,7 @@ class App {
     static async Task<int> Probe(string url){
         try{
             var req=(HttpWebRequest)WebRequest.Create(url);
-            req.UserAgent="RazZapret/0.3.5";
+            req.UserAgent="RazZapret/0.4.0-beta.1";
             req.KeepAlive=false;
             req.AllowAutoRedirect=false;
             var task=req.GetResponseAsync();
@@ -226,6 +249,7 @@ class App {
         }catch{return 0;}
     }
     static async Task Compare(){
+        if(opt.selectedExe.Count>0)throw new IOException("Для сравнения BAT временно сними выбор EXE. Запросы проверки выполняет сам лаунчер.");
         if(Hold())throw new IOException("Отключи VPN перед сравнением BAT.");
         if(Outside())throw new Exception("Закрой другую копию Zapret перед сравнением.");
         comparing=true;
@@ -271,6 +295,7 @@ class App {
     }
     public class Release {
         public string tag_name {get;set;}
+        public bool draft {get;set;}
         public Asset[] assets {get;set;}
     }
     class Client:WebClient {
@@ -333,12 +358,18 @@ class App {
         if(active)await Start(opt.profile);
         throw new IOException("Обновление отменено. "+failure.Message);
     }
+    static bool NewerLauncher(string tag){
+        var parts=tag.TrimStart('v').Split('-');
+        int order=new Version(parts[0]).CompareTo(new Version("0.4.0"));
+        if(order!=0)return order>0;
+        return parts.Length==1||parts[1].StartsWith("rc.")||int.Parse(parts[1].Split('.')[1])>1;
+    }
     static bool updateAvailable;
     static async Task<bool> Update(bool install,bool launcher){
         string repo=launcher?"ramslolx/razzapret":"Flowseal/zapret-discord-youtube";
         using(var web=new Client()){
-            web.Headers["User-Agent"]="RazZapret/0.3.5";
-            string url="https://api.github.com/repos/"+repo+"/releases/latest";
+            web.Headers["User-Agent"]="RazZapret/0.4.0-beta.1";
+            string url="https://api.github.com/repos/"+repo+(launcher?"/releases?per_page=50":"/releases/latest");
             string raw=null;
             try{raw=await Task.Run(()=>web.DownloadString(url));}
             catch(WebException e){
@@ -347,12 +378,19 @@ class App {
             if(raw==null){
                 Info("Ждём сеть и повторяем запрос к GitHub…");
                 await Task.Delay(2500);
-                web.Headers["User-Agent"]="RazZapret/0.3.5";
+                web.Headers["User-Agent"]="RazZapret/0.4.0-beta.1";
                 raw=await Task.Run(()=>web.DownloadString(url));
             }
-            var release=json.Deserialize<Release>(raw);
-            string version=release.tag_name.TrimStart('v');
-            if(new Version(version)<=new Version(launcher?"0.3.5":opt.version)) return false;
+            Release release;
+            if(launcher){
+                release=json.Deserialize<Release[]>(raw).FirstOrDefault(item=>!item.draft &&
+                    item.assets!=null && item.assets.Any(binary=>binary.name=="RazZapret.exe") &&
+                    System.Text.RegularExpressions.Regex.IsMatch(item.tag_name,@"^v\d+\.\d+\.\d+(-(beta|rc)\.\d+)?$"));
+                if(release==null||!NewerLauncher(release.tag_name))return false;
+            }else{
+                release=json.Deserialize<Release>(raw);
+                if(new Version(release.tag_name.TrimStart('v'))<=new Version(opt.version))return false;
+            }
             if(!install)return true;
             Btn("UpdateBtn").Content="Обновляем…";
             var asset=release.assets.Single(a=>launcher?a.name=="RazZapret.exe":a.name.EndsWith(".zip"));
@@ -374,7 +412,7 @@ class App {
                 Environment.Exit(0);
             }
             string next=await Task.Run(()=>Extract(new MemoryStream(bytes)));
-            await ReplaceEngine(next,version);
+            await ReplaceEngine(next,release.tag_name.TrimStart('v'));
             return false;
         }
     }
@@ -415,7 +453,7 @@ class App {
         string msg=messages.Count==0?"Установлены актуальные версии":String.Join("\n",messages);
         Info(msg);
         if(launch){
-            if(opt.test&&(DateTime.UtcNow-opt.last).TotalDays>=7){await Compare();if(messages.Count>0)Info(msg);}
+            if(opt.selectedExe.Count==0&&opt.test&&(DateTime.UtcNow-opt.last).TotalDays>=7){await Compare();if(messages.Count>0)Info(msg);}
             else if(Running()==null)await Start(opt.profile);
             if(!pending&&messages.Count==0)ScheduleClose();
         }
@@ -518,7 +556,7 @@ class App {
         new[]{"GitHub","github.com","api.github.com","githubusercontent.com","release-assets.githubusercontent.com","objects.githubusercontent.com","githubassets.com"},
         new[]{"Steam","steampowered.com","steamcommunity.com","steamstatic.com"}
     };
-    static readonly string[] modes={"Авто","Через Zapret","В обход"};
+    static readonly string[] modes={"Авто","Через Zapret","Без Zapret"};
     static readonly List<string>[] rules=ruleFiles.Select(x=>new List<string>()).ToArray();
     static readonly List<string>[] notes=ruleFiles.Select(x=>new List<string>()).ToArray();
     static string RulePath(int index){return Path.Combine(data,"lists",ruleFiles[index]);}
@@ -548,7 +586,7 @@ class App {
             }
         }
         Find<TextBox>("Address").Clear();
-        Find<TextBlock>("RuleHelp").Text="«Авто» использует правила текущего BAT. IP можно добавить в обход.";
+        Find<TextBlock>("RuleHelp").Text="«Авто» использует правила текущего BAT. Для IP доступен режим «Без Zapret».";
         DrawRules();
     }
     static void SaveRules(){
@@ -560,8 +598,12 @@ class App {
             else File.Move(path+".new",path);
         }
     }
-    static void Assign(IEnumerable<string> hosts,int target){
+    static void Assign(IEnumerable<string> hosts,int target,bool manual=true){
         foreach(string host in hosts){
+            if(manual){
+                opt.manualDomains.RemoveAll(x=>String.Equals(x,host,StringComparison.OrdinalIgnoreCase));
+                if(target>=0)opt.manualDomains.Add(host);
+            }
             foreach(var list in rules)list.RemoveAll(s=>String.Equals(s,host,StringComparison.OrdinalIgnoreCase));
             if(target>=0)rules[target].Add(host);
         }
@@ -620,10 +662,10 @@ class App {
                 var row=new DockPanel{Margin=new Thickness(0,1,0,1)};
                 var remove=Choice("×",false,0);
                 remove.ToolTip="Удалить правило";
-                remove.Click+=delegate{rules[index].Remove(item);DrawRules();};
+                remove.Click+=delegate{Assign(new[]{item},-1);DrawRules();};
                 DockPanel.SetDock(remove,Dock.Right);
                 row.Children.Add(remove);
-                var mode=Label(index==0?"Через Zapret":"В обход");
+                var mode=Label(index==0?"Через Zapret":"Без Zapret");
                 mode.Foreground=Paint(index==0?"#52E4A1":"#FF919B");
                 DockPanel.SetDock(mode,Dock.Right);
                 row.Children.Add(mode);
@@ -631,6 +673,7 @@ class App {
                 custom.Children.Add(row);
             }
         }
+        Btn("ToggleRules").Visibility=custom.Children.Count>0?Visibility.Visible:Visibility.Collapsed;
         Find<TextBlock>("Count").Text=custom.Children.Count>0?"Свои правила · "+custom.Children.Count:"";
     }
     static string Normalize(string input,ref int target){
@@ -659,7 +702,7 @@ class App {
         string host=Normalize(address.Text,ref target);
         var help=Find<TextBlock>("RuleHelp");
         if(host==null){
-            help.Text="Введи ссылку или домен, например example.org. Для IP выбери «В обход Zapret».";
+            help.Text="Введи ссылку или домен, например example.org. Для IP выбери «Без Zapret».";
             address.Focus();
             return;
         }
@@ -756,10 +799,17 @@ class App {
             if(host==null){MessageBox.Show(win,"Проверь домен "+token);return;}
             if(!domains.Contains(host))domains.Add(host);
         }
+        RemoveUnused(path,hosts.Except(domains,StringComparer.OrdinalIgnoreCase));
         opt.appDomains[path]=domains.ToArray();
-        Save();DrawApps();
+        Save();DrawRules();
         Find<TextBlock>("RuleHelp").Text="Выбери режим у приложения, затем нажми «Сохранить правила».";
     }
+    static void RemoveUnused(string path,IEnumerable<string> domains){
+        var keep=new HashSet<string>(opt.manualDomains,StringComparer.OrdinalIgnoreCase);
+        foreach(var other in opt.shortcuts.Where(p=>p!=path))keep.UnionWith(AppHosts(other));
+        Assign(domains.Where(host=>!keep.Contains(host)),-1,false);
+    }
+    static List<string> pendingExe=new List<string>();
     static void DrawApps(){
         var list=Find<StackPanel>("Apps");
         list.Children.Clear();
@@ -769,8 +819,31 @@ class App {
             var remove=Choice("×",false,0);
             remove.ToolTip="Убрать ярлык из RazZapret. Файл останется на ПК.";
             remove.Click+=delegate{
-                opt.shortcuts.Remove(path);
-                try{Save();DrawApps();}catch(Exception e){opt.shortcuts.Add(path);MessageBox.Show(win,e.Message);}
+                var hosts=AppHosts(path);
+                var previous=rules.Select(group=>group.ToArray()).ToArray();
+                string[] custom;
+                bool hadCustom=opt.appDomains.TryGetValue(path,out custom);
+                bool last=opt.selectedExe.Count==1&&opt.selectedExe.Contains(path);
+                if(last&&MessageBox.Show(win,"Это последний выбранный EXE. После удаления вернётся общий режим BAT. Продолжить?","RazZapret",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
+                bool selectedBefore=opt.selectedExe.Remove(path);
+                int position=opt.shortcuts.IndexOf(path);
+                try{
+                    RemoveUnused(path,hosts);
+                    opt.shortcuts.Remove(path);
+                    opt.appDomains.Remove(path);
+                    if(!opt.removed)SaveRules();
+                    Save();
+                }catch(Exception e){
+                    if(!opt.shortcuts.Contains(path))opt.shortcuts.Insert(position,path);
+                    if(hadCustom)opt.appDomains[path]=custom;
+                    if(selectedBefore)opt.selectedExe.Add(path);
+                    for(int i=0;i<rules.Length;i++)rules[i]=previous[i].ToList();
+                    MessageBox.Show(win,e.Message);
+                    return;
+                }
+                pendingExe.Remove(path);
+                DrawRules();
+                if(!opt.removed&&Running()!=null)Run(()=>Start(opt.profile));
             };
             var start=Choice("Запустить",false,1);
             start.Click+=delegate{try{LaunchShortcut(path);}catch(Exception e){MessageBox.Show(win,e.Message,"RazZapret");}};
@@ -782,7 +855,7 @@ class App {
             var details=new StackPanel{VerticalAlignment=VerticalAlignment.Center};
             details.Children.Add(title);
             var count=AppHosts(path).Length;
-            var hint=Label((SteamGame(path)?"Steam":"EXE")+(count==0?"  ·  Только запуск":"  ·  Доменов: "+count));
+            var hint=Label((SteamGame(path)?"Steam":"EXE")+(count==0?"  ·  Без доменов":"  ·  Доменов: "+count));
             hint.Foreground=Paint("#B0B0BD");hint.FontSize=12;
             details.Children.Add(hint);
             row.Children.Add(details);
@@ -794,6 +867,16 @@ class App {
             edit.ToolTip=domains.Length==0?"Указать сайты":String.Join(", ",domains);
             edit.Click+=delegate{try{ConfigureApp(path);}catch(Exception e){MessageBox.Show(win,e.Message);}};
             actions.Children.Add(edit);
+            if(!SteamGame(path)&&(LocalExe(path)||pendingExe.Contains(path))){
+                var selectedExe=Choice(pendingExe.Contains(path)?"✓ По EXE":"По EXE",pendingExe.Contains(path),1);
+                selectedExe.ToolTip="При выборе хотя бы одного EXE обработка ограничена выбранными программами. Сохрани правила.";
+                selectedExe.Click+=delegate{
+                    if(!pendingExe.Remove(path))pendingExe.Add(path);
+                    DrawApps();
+                    Find<TextBlock>("RuleHelp").Text="Выбрано EXE: "+pendingExe.Count+". Нажми «Сохранить правила».";
+                };
+                actions.Children.Add(selectedExe);
+            }
             if(AppName(path).Equals("Telegram",StringComparison.OrdinalIgnoreCase)){
                 var proxy=Choice("SOCKS5 ↗",false,0);
                 proxy.ToolTip="Открыть настройку своего прокси в Telegram. Для прямых подключений одних доменов недостаточно.";
@@ -807,7 +890,7 @@ class App {
                     !rules[0].Contains(host)&&!rules[1].Contains(host):rules[mode].Contains(host));
                 var choice=Choice(modes[i],selected,i);
                 choice.Click+=delegate{
-                    Assign(domains,mode);
+                    Assign(domains,mode,false);
                     DrawRules();
                     Find<TextBlock>("RuleHelp").Text="Режим выбран. Нажми «Сохранить правила».";
                 };
@@ -995,6 +1078,23 @@ class App {
         };
     }
     static void Editor(){
+        Btn("CacheSites").Click+=delegate{
+            try{
+                var hosts=rules.Take(2).SelectMany(group=>group).Concat(opt.shortcuts.SelectMany(AppHosts))
+                    .Where(host=>System.Text.RegularExpressions.Regex.IsMatch(host,@"^[a-zA-Z0-9.-]+$")&&host.Contains("."))
+                    .Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(host=>host).ToArray();
+                if(hosts.Length==0){MessageBox.Show(win,"Нет выбранных доменов.");return;}
+                Clipboard.SetText(String.Join(Environment.NewLine,hosts));
+                MessageBox.Show(win,"Домены скопированы. В Chrome или Edge открой расширение RazZapret из browser-cache.zip, вставь список и подтверди очистку.");
+            }catch(Exception e){MessageBox.Show(win,e.Message);}
+        };
+        Btn("ToggleRules").Click+=delegate{
+            var view=Find<ScrollViewer>("RulesScroll");
+            bool expand=!Double.IsInfinity(view.MaxHeight);
+            view.MaxHeight=expand?Double.PositiveInfinity:137;
+            view.ScrollToTop();
+            Btn("ToggleRules").Content=expand?"Свернуть список":"Полный список";
+        };
         Btn("AddApp").Click+=delegate{try{AddShortcut();}catch(Exception e){MessageBox.Show(win,e.Message);}};
         var address=Find<TextBox>("Address");
         address.TextChanged+=delegate{Find<TextBlock>("Hint").Visibility=address.Text.Length==0?Visibility.Visible:Visibility.Collapsed;};
@@ -1002,17 +1102,19 @@ class App {
         Btn("Include").Click+=delegate{AddSite(0);};
         Btn("Exclude").Click+=delegate{AddSite(1);};
         Btn("Sites").Click+=delegate{
+            pendingExe=opt.selectedExe.ToList();
             try{if(opt.removed)DrawApps();else LoadRules();Page("Rules");}catch(Exception e){Info(e.Message);}
         };
         Btn("Back").Click+=delegate{Page("Home");};
         Btn("Apply").Click+=delegate{
             if(!String.IsNullOrWhiteSpace(address.Text)){
-                Find<TextBlock>("RuleHelp").Text="Сначала выбери «Через Zapret» или «В обход Zapret» для введённого адреса.";
+                Find<TextBlock>("RuleHelp").Text="Сначала выбери «Через Zapret» или «Без Zapret» для введённого адреса.";
                 return;
             }
             Run(async delegate{
                 Page("Home");
                 SaveRules();
+                opt.selectedExe=pendingExe.ToList();
                 Save();
                 if(Running()!=null)await Start(opt.profile);
                 Info("Правила сохранены.");
@@ -1370,25 +1472,42 @@ try {
         }catch(IOException){return false;}
         catch(UnauthorizedAccessException){return false;}
     }
+    static IEnumerable<string> AppCacheFolders(){
+        var roaming=Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+        var local=Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        var apps=new HashSet<string>(opt.shortcuts.Select(AppName),StringComparer.OrdinalIgnoreCase);
+        var roots=new List<string>();
+        foreach(var name in new[]{"discord","discordcanary","discordptb","GitHub Desktop","Spotify","Slack","Code","Teams"}){
+            string exe=name=="GitHub Desktop"?"GitHubDesktop":name;
+            if(name.StartsWith("discord")||apps.Contains(exe))roots.Add(Path.Combine(roaming,name));
+        }
+        if(apps.Contains("Steam"))roots.Add(Path.Combine(local,@"Steam\htmlcache"));
+        if(apps.Contains("Spotify"))roots.Add(Path.Combine(local,@"Spotify\Browser"));
+        foreach(var folder in roots)
+            foreach(var sub in new[]{"Cache","Code Cache","GPUCache"}){
+                string dir=Path.Combine(folder,sub);
+                if(Plain(dir))yield return dir;
+            }
+    }
     static async Task ClearCache(string[] cache,string summary){
         if(cache.Length==0){
-            Result(true,"Кэш Discord отсутствует");Info(summary+"\nКэш Discord не найден.");
+            Result(true,"Кэш приложений отсутствует");Info(summary+"\nКэш приложений не найден.");
             await Task.Delay(1500);
             return;
         }
-        if(!await Ask("Очистить кэш Discord?",summary+
-            "\nЗакрой Discord через значок в трее. Переместим в корзину только Cache, Code Cache и GPUCache. Найдено папок: "+cache.Length+".","Очистить")){Result(null,"Очистка кэша пропущена");return;}
+        if(!await Ask("Очистить кэш приложений?",summary+
+            "\n"+String.Join(", ",cache.Select(path=>Path.GetFileName(Path.GetDirectoryName(path))).Distinct())+"\nЗакрой эти приложения. Переместим в корзину только Cache, Code Cache и GPUCache. Найдено папок: "+cache.Length+".","Очистить")){Result(null,"Очистка кэша пропущена");return;}
         var pending=cache.ToList();
         do{
-            Find<TextBlock>("TitleText").Text="Очищаем кэш Discord";
+            Find<TextBlock>("TitleText").Text="Очищаем кэш приложений";
             foreach(var dir in pending.ToArray()){
                 Info(Path.GetFileName(Path.GetDirectoryName(dir))+"  ·  "+Path.GetFileName(dir));
                 await Task.Delay(140);
                 if(RecycleCache(dir))pending.Remove(dir);
             }
-            if(pending.Count==0){Result(true,"Кэш Discord очищен");Info("Кэш Discord очищен.");await Task.Delay(900);return;}
+            if(pending.Count==0){Result(true,"Кэш приложений очищен");Info("Кэш приложений очищен.");await Task.Delay(900);return;}
         }while(await Ask("Кэш пока занят",
-            "Закрой Discord полностью через значок в трее и нажми «Повторить». Можно пропустить и продолжить настройку.\n"+
+            "Закрой приложения полностью и нажми «Повторить». Можно пропустить и продолжить настройку.\n"+
             String.Join(", ",pending.Select(p=>Path.GetFileName(Path.GetDirectoryName(p))+" / "+Path.GetFileName(p))),"Повторить"));
         Result(false,"Не удалось очистить папок — "+pending.Count);
         Info("Пропущено папок кэша: "+pending.Count+".");
@@ -1599,11 +1718,7 @@ try {
             Result(!outside,outside?"Запущена другая копия":"Других запущенных копий нет");
             Progress(35);
             Find<TextBlock>("Step").Text=first?"02   /   03     •     ОЧИСТКА":"02   /   02     •     ОЧИСТКА";
-            string roaming=Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-            var cache=(from app in new[]{"discord","discordcanary","discordptb"}
-                       from sub in new[]{"Cache","Code Cache","GPUCache"}
-                       let dir=Path.Combine(roaming,app,sub)
-                       where Plain(dir) select dir).ToArray();
+            var cache=AppCacheFolders().ToArray();
             string summary=folders.Any()?"Проверено папок: "+folders.Count()+". В корзине: "+folders.Count(d=>!Directory.Exists(d))+".":"Других папок Zapret не найдено.";
             if(cache.Length==0)await Prompt(null,"Проверка кэша",summary);
             await ClearCache(cache,summary);
@@ -1654,12 +1769,12 @@ try {
     static void CloseLauncher(object sender,System.ComponentModel.CancelEventArgs e){
         if(exitRequested||answer!=null)return;
         if(opt.removed||!opt.ready){e.Cancel=busy;return;}
-        if(!opt.vpn){e.Cancel=busy;return;}
+        if(!opt.vpn&&!filtering){e.Cancel=busy;return;}
         e.Cancel=true;
         if(tray==null){
             tray=new System.Windows.Forms.NotifyIcon{
                 Icon=System.Drawing.Icon.ExtractAssociatedIcon(Assembly.GetExecutingAssembly().Location),
-                Text="RazZapret · пауза при VPN",
+                Text="RazZapret",
                 ContextMenuStrip=new System.Windows.Forms.ContextMenuStrip()
             };
             tray.MouseClick+=(source,click)=>{
@@ -1668,6 +1783,7 @@ try {
             tray.ContextMenuStrip.Items.Add("Открыть",null,delegate{ShowLauncher();});
             tray.ContextMenuStrip.Items.Add("Выйти",null,delegate{
                 if(busy){ShowLauncher();Info("Дождись завершения операции.");return;}
+                if(filtering)Stop();
                 exitRequested=true;
                 win.Close();
             });
