@@ -1,0 +1,57 @@
+name: Publish ready 0.4.1 builds
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-041-ready.yml']
+  workflow_run:
+    workflows: ['Release 0.4.1']
+    types: [completed]
+    branches: [main]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ef1c30c4128b15872db561d5666d6ade409d35ad
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 51609168834
+          github-token: ${{ github.token }}
+          name: Windows-x64
+          path: packages
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 51609168834
+          github-token: ${{ github.token }}
+          name: Linux-x64
+          path: packages
+      - name: Publish completed builds
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: ef1c30c4128b15872db561d5666d6ade409d35ad
+        run: |
+          zip -j packages/browser-cache.zip browser-cache/*
+          if gh release view v0.4.1 >/dev/null 2>&1; then
+            exit 0
+          fi
+          gh release create v0.4.1 packages/browser-cache.zip packages/RazZapret.exe packages/RazZapret-Linux-x64.tar.gz --target "$SOURCE_SHA" --title "RazZapret 0.4.1" --notes-file RELEASE.md --latest
+  attach-mac:
+    if: github.event_name == 'workflow_run' && github.event.workflow_run.id == 51609168834
+    runs-on: ubuntu-latest
+    steps:
+      - name: Attach macOS package when available
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if gh run download 51609168834 -n macOS-arm64 -D packages; then
+            if ! gh release view v0.4.1 --json assets --jq '.assets[].name' | grep -Fxq RazZapret-macOS-arm64.zip; then
+              gh release upload v0.4.1 packages/RazZapret-macOS-arm64.zip
+            fi
+          fi
