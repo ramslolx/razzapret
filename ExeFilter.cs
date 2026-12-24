@@ -87,11 +87,15 @@ static class ExeFilter {
         }
         return script;
     }
-    public static string Prepare(string script,string luaPath){
+    public static string Prepare(string script,string luaPath,bool strict){
         script=AppProfiles(script);
         var names=new HashSet<string>();
-        script=script.Replace("%YoutubeWSOptions%","").Replace("%YoutubeWSProfile%","");
+        // In combined mode keep the site's BAT strategies intact. Gate only GameFilter.
+        int firstApp=script.IndexOf("--name=\"GameFilter TCP\"",StringComparison.Ordinal);
+        if(!strict && firstApp<0)throw new InvalidDataException("Для совместного режима нужен BAT с GameFilter.");
+        if(strict)script=script.Replace("%YoutubeWSOptions%","").Replace("%YoutubeWSProfile%","");
         script=Regex.Replace(script,@"--lua-desync=(\w+)",match=>{
+            if(!strict && match.Index<firstApp)return match.Value;
             names.Add(match.Groups[1].Value);
             return "--lua-desync=rz_"+match.Groups[1].Value;
         });

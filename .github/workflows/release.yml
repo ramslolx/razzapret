@@ -1,4 +1,4 @@
-name: Release 0.4.1 Beta 1
+name: Release 0.4.1 Beta 2
 on:
   push:
     branches: [main]
@@ -37,9 +37,9 @@ jobs:
         with:
           path: packages
           merge-multiple: true
-      - name: Publish RazZapret 0.4.1 Beta 1
+      - name: Publish RazZapret 0.4.1 Beta 2
         run: |
           zip -j packages/browser-cache.zip browser-cache/*
-          gh release create v0.4.1-beta.1 packages/browser-cache.zip packages/RazZapret.exe packages/RazZapret-Linux-x64.tar.gz packages/RazZapret-macOS-arm64.zip --target "$GITHUB_SHA" --title "RazZapret 0.4.1 Beta 1" --notes-file RELEASE.md --prerelease --latest=false
+          gh release create v0.4.1-beta.2 packages/browser-cache.zip packages/RazZapret.exe packages/RazZapret-Linux-x64.tar.gz packages/RazZapret-macOS-arm64.zip --target "$GITHUB_SHA" --title "RazZapret 0.4.1 Beta 2" --notes-file RELEASE.md --prerelease --latest=false
         env:
           GH_TOKEN: ${{ github.token }}

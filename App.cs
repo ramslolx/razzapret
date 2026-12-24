@@ -14,7 +14,7 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Web.Script.Serialization;
 using System.Collections.Generic;
-[assembly: AssemblyVersion("0.4.1.1")]
+[assembly: AssemblyVersion("0.4.1.2")]
 class App {
     static string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"RazZapret");
     static string data = Path.Combine(root,"engine");
@@ -28,6 +28,7 @@ class App {
         public List<Preset> saved=new List<Preset>();
         public Dictionary<string,string[]> appDomains=new Dictionary<string,string[]>();
         public Dictionary<string,string> protocols=new Dictionary<string,string>();
+        public bool strictExe=false;
         public bool vpn=false,loginConfigured=false;
         public string activeBat;
         public long activeSince;
@@ -115,13 +116,13 @@ class App {
         button.Content=opt.removed?"Установить Zapret":paused?"Отменить возврат":active?"Отключить":"Запустить";
         button.Background=Paint(active?"#FF5265":"#39E997");
         Find<TextBlock>("VersionLabel").Text=opt.removed?"Лаунчер сохранён":"Zapret  "+opt.version;
-        Find<TextBlock>("Status").Text=opt.removed?"Zapret удалён":comparing?"Проверка BAT":paused?"Пауза при VPN":active?(filtering?"Zapret · только выбранные EXE":"Zapret работает"):"Остановлен";
+        Find<TextBlock>("Status").Text=opt.removed?"Zapret удалён":comparing?"Проверка BAT":paused?"Пауза при VPN":active?(filtering?(opt.strictExe?"Zapret · только выбранные EXE":"Zapret · сайты и приложения"):"Zapret работает"):"Остановлен";
         string bat=active?Active():opt.profile;
         var label=Find<TextBlock>("Protocol");
         string protocol=null;
         bool checkedBefore=bat!=null && opt.protocols.TryGetValue(bat,out protocol);
         label.Text=opt.removed?"":bat==null?"BAT неизвестен":
-            (active?"":"Выбран · ")+bat+"   ·   "+(checkedBefore?"Последняя проверка · "+protocol:"Протоколы не проверены");
+            (active?"":"Выбран · ")+bat+"   ·   "+(checkedBefore?"Тест BAT · "+protocol:"Протоколы не проверены");
         label.Foreground=Paint(bat!=null&&!checkedBefore?"#FFC93C":"#D0D0DC");
         if(displayed==state)return;
         displayed=state;
@@ -220,7 +221,7 @@ class App {
         if(opt.selectedExe.Count>0){
             allowed=new HashSet<string>(opt.selectedExe.Where(path=>opt.shortcuts.Contains(path)&&LocalExe(path)),StringComparer.OrdinalIgnoreCase);
             if(allowed.Count==0)throw new IOException("Выбранные EXE недоступны.");
-            script=ExeFilter.Prepare(script,Path.Combine(data,"lua","rz-owner.lua"));
+            script=ExeFilter.Prepare(script,Path.Combine(data,"lua","rz-owner.lua"),opt.strictExe);
         }
         restarting=true;
         try{Stop();}finally{restarting=false;}
@@ -240,7 +241,7 @@ class App {
     static async Task<int> Probe(string url){
         try{
             var req=(HttpWebRequest)WebRequest.Create(url);
-            req.UserAgent="RazZapret/0.4.1-beta.1";
+            req.UserAgent="RazZapret/0.4.1-beta.2";
             req.KeepAlive=false;
             req.AllowAutoRedirect=false;
             var task=req.GetResponseAsync();
@@ -359,7 +360,7 @@ class App {
         if(active)await Start(opt.profile);
         throw new IOException("Обновление отменено. "+failure.Message);
     }
-    const string LauncherTag="0.4.1-beta.1";
+    const string LauncherTag="0.4.1-beta.2";
     // Compare the numeric version first, then alpha < beta < rc < stable.
     static Version Rank(string tag){
         var m=System.Text.RegularExpressions.Regex.Match(tag??"",
@@ -387,7 +388,7 @@ class App {
     static async Task<bool> Update(bool install,bool launcher){
         string repo=launcher?"ramslolx/razzapret":"Flowseal/zapret-discord-youtube";
         using(var web=new Client()){
-            web.Headers["User-Agent"]="RazZapret/0.4.1-beta.1";
+            web.Headers["User-Agent"]="RazZapret/0.4.1-beta.2";
             bool beta=launcher?opt.betaLauncher:opt.betaZapret;
             string url="https://api.github.com/repos/"+repo+(beta?"/releases?per_page=30":"/releases/latest");
             string raw=null;
@@ -399,7 +400,7 @@ class App {
             if(raw==null){
                 Info("Ждём сеть и повторяем запрос к GitHub…");
                 await Task.Delay(2500);
-                web.Headers["User-Agent"]="RazZapret/0.4.1-beta.1";
+                web.Headers["User-Agent"]="RazZapret/0.4.1-beta.2";
                 raw=await Task.Run(()=>web.DownloadString(url));
             }
             var releases=beta?json.Deserialize<Release[]>(raw):new[]{json.Deserialize<Release>(raw)};
@@ -844,19 +845,24 @@ class App {
         }
         Run(async delegate{
             Page("Home");
-            bool changed=!opt.selectedExe.SequenceEqual(pendingExe);
+            bool changed=!opt.selectedExe.SequenceEqual(pendingExe)||opt.strictExe!=StrictSelection();
             if(changed)SaveSelection();
             if(changed||!filtering||Running()==null)await Start(opt.profile);
             LaunchShortcut(path);
-            Info("Профиль по EXE запущен. Подключение проверяй в самом приложении.");
+            Info("Профиль запущен. Подключение проверяй в приложении.");
         });
+    }
+    static bool StrictSelection(){
+        return Find<CheckBox>("StrictExe").IsChecked==true;
     }
     static void SaveSelection(){
         SaveRules();
         var previous=opt.selectedExe;
+        bool strictBefore=opt.strictExe;
+        opt.strictExe=StrictSelection();
         opt.selectedExe=pendingExe.ToList();
         try{Save();}
-        catch{opt.selectedExe=previous;throw;}
+        catch{opt.selectedExe=previous;opt.strictExe=strictBefore;throw;}
     }
     static void DrawApps(){
         var list=Find<StackPanel>("Apps");
@@ -923,7 +929,7 @@ class App {
             actions.Children.Add(edit);
             if(!SteamGame(path)&&(LocalExe(path)||pendingExe.Contains(path))){
                 var selectedExe=Choice(pendingExe.Contains(path)?"✓ По EXE":"По EXE",pendingExe.Contains(path),1);
-                selectedExe.ToolTip="При выборе хотя бы одного EXE обработка ограничена выбранными программами. Сохрани правила.";
+                selectedExe.ToolTip="Добавить прямые подключения этой программы. Сохрани правила.";
                 selectedExe.Click+=delegate{
                     if(!pendingExe.Remove(path))pendingExe.Add(path);
                     DrawApps();
@@ -966,7 +972,7 @@ class App {
         try{
             Save();
             if(!opt.removed&&LocalExe(path)&&MessageBox.Show(win,
-                "Выбрать "+AppName(path)+" для режима «По EXE»? После сохранения BAT будет работать только для выбранных программ.",
+                "Выбрать "+AppName(path)+" для режима «По EXE»? Для применения нажми «Сохранить правила».",
                 "Добавление приложения",MessageBoxButton.YesNo,MessageBoxImage.Question)==MessageBoxResult.Yes)
                 pendingExe.Add(path);
             DrawApps();Find<ScrollViewer>("AppsScroll").ScrollToTop();}catch(Exception e){opt.shortcuts.Remove(path);MessageBox.Show(win,e.Message);}
@@ -1163,6 +1169,7 @@ class App {
         Btn("Exclude").Click+=delegate{AddSite(1);};
         Btn("Sites").Click+=delegate{
             pendingExe=opt.selectedExe.ToList();
+            Find<CheckBox>("StrictExe").IsChecked=opt.strictExe;
             try{if(opt.removed)DrawApps();else LoadRules();Page("Rules");}catch(Exception e){Info(e.Message);}
         };
         Btn("Back").Click+=delegate{Page("Home");};

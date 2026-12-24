@@ -1,41 +1,15 @@
-<Window xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         Title="RazZapret" Width="590" Height="910" MinWidth="490" MinHeight="410"
-        WindowStyle="None"  WindowStartupLocation="CenterScreen"
+        WindowStyle="None" Background="#09090B" WindowStartupLocation="CenterScreen"
         ResizeMode="CanResize" FontFamily="Segoe UI" Foreground="White" FontSize="14"
         UseLayoutRounding="True">
 <WindowChrome.WindowChrome>
     <WindowChrome CaptionHeight="0" ResizeBorderThickness="7" GlassFrameThickness="0" CornerRadius="0" UseAeroCaptionButtons="False"/>
 </WindowChrome.WindowChrome>
-<Window.Background>
-    <LinearGradientBrush StartPoint="0,0" EndPoint=".65,1">
-        <GradientStop Color="#1C2538" Offset="0"/>
-        <GradientStop Color="#10141F" Offset=".44"/>
-        <GradientStop Color="#090C13" Offset="1"/>
-    </LinearGradientBrush>
-</Window.Background>
 <Window.Resources>
-    <Style x:Key="Card" TargetType="Border">
-        <Setter Property="BorderThickness" Value="1"/>
-        <Setter Property="BorderBrush">
-            <Setter.Value><LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                <GradientStop Color="#38CCDCFF" Offset="0"/>
-                <GradientStop Color="#10546180" Offset="1"/>
-            </LinearGradientBrush></Setter.Value>
-        </Setter>
-        <Setter Property="Background">
-            <Setter.Value><LinearGradientBrush StartPoint="0,0" EndPoint=".7,1">
-                <GradientStop Color="#263249" Offset="0"/>
-                <GradientStop Color="#181E2C" Offset=".7"/>
-                <GradientStop Color="#141A27" Offset="1"/>
-            </LinearGradientBrush></Setter.Value>
-        </Setter>
-        <Setter Property="Effect">
-            <Setter.Value><DropShadowEffect BlurRadius="16" ShadowDepth="4" Direction="270" Opacity=".3"/></Setter.Value>
-        </Setter>
-    </Style>
     <Style TargetType="Button">
         <Setter Property="Foreground" Value="#FAFAFC"/>
-        <Setter Property="Background" Value="#29344A"/>
+        <Setter Property="Background" Value="#1B1B20"/>
         <Setter Property="Margin" Value="4"/>
         <Setter Property="Padding" Value="10,10"/>
         <Setter Property="Cursor" Value="Hand"/>
@@ -44,17 +18,9 @@
             <Setter.Value>
                 <ControlTemplate TargetType="Button">
                     <Border Name="Surface" Background="{TemplateBinding Background}" CornerRadius="12" RenderTransformOrigin=".5,.5"
-                            BorderThickness="1" BorderBrush="#32FFFFFF" Padding="{TemplateBinding Padding}">
+                            BorderThickness="1" BorderBrush="#16FFFFFF" Padding="{TemplateBinding Padding}">
                         <Border.RenderTransform><ScaleTransform/></Border.RenderTransform>
-                        <Grid>
-                            <Border Margin="-5,-5" CornerRadius="8" IsHitTestVisible="False">
-                                <Border.Background><LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                                    <GradientStop Color="#15FFFFFF" Offset="0"/>
-                                    <GradientStop Color="#00FFFFFF" Offset=".7"/>
-                                </LinearGradientBrush></Border.Background>
-                            </Border>
-                            <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="Center"/>
-                        </Grid>
+                        <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="Center"/>
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
@@ -114,7 +80,7 @@
         <Button DockPanel.Dock="Right" Name="MaxBtn" Content="□" Padding="12,6" ToolTip="Развернуть или восстановить"/>
         <Button DockPanel.Dock="Right" Name="MinBtn" Content="─" Padding="11,6" ToolTip="Свернуть"/>
         <Image Name="Mark" Width="40" Height="40" Margin="5,0,10,0"/>
-        <TextBlock VerticalAlignment="Center" FontWeight="SemiBold" FontSize="21">RazZapret <Run Foreground="#A1A1AC" FontSize="13">  0.4.1 Beta 1</Run></TextBlock>
+        <TextBlock VerticalAlignment="Center" FontWeight="SemiBold" FontSize="21">RazZapret <Run Foreground="#A1A1AC" FontSize="13">  0.4.1 Beta 2</Run></TextBlock>
     </DockPanel>
     <ScrollViewer Name="Viewport" PanningMode="VerticalOnly" CanContentScroll="False" Grid.Row="1" VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled">
     <Grid Name="Body" Margin="4,4,4,6" MaxWidth="1250" VerticalAlignment="Center">
@@ -122,7 +88,7 @@
             <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="0"/></Grid.ColumnDefinitions>
             <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
             <StackPanel Name="Connection" VerticalAlignment="Center" Margin="4">
-                <Border Style="{StaticResource Card}" Padding="13,6,13,12" CornerRadius="20">
+                <Border Background="#141417" Padding="13,6,13,12" CornerRadius="20">
                     <StackPanel>
                         <Grid Name="Planet" Width="204" Height="116">
                             <Ellipse Name="Halo" Width="138" Height="116" Opacity=".36" RenderTransformOrigin=".5,.5"/>
@@ -164,7 +130,7 @@
                 <TextBlock Name="Info" TextWrapping="Wrap" Foreground="#B8B8BF" Margin="6,5,6,9" TextAlignment="Center"/>
             </StackPanel>
             <StackPanel Grid.Row="1" Name="Preferences" Margin="4" VerticalAlignment="Center">
-                <Border CornerRadius="16" Style="{StaticResource Card}" Padding="7,8">
+                <Border CornerRadius="16" Background="#141417" Padding="7,8">
                     <StackPanel>
                         <CheckBox Name="WindowsStart" Content="Включать Zapret при входе в Windows" ToolTip="После входа в свою учётную запись Windows ты сразу получишь работающий профиль. Для этого создаётся задание RazZapret в планировщике Windows."/>
                         <CheckBox Name="AutoStart" Content="Включать Zapret при открытии вручную" ToolTip="Когда ты открываешь RazZapret сам, выбранный профиль запускается без нажатия кнопки «Запустить»."/>
@@ -173,7 +139,7 @@
                         <CheckBox Name="Vpn" Content="Приостанавливать Zapret при VPN" ToolTip="При закрытии окно свернётся в трей. После отключения VPN вернётся запущенный ранее профиль. При снятой галочке фоновая проверка VPN выключена."/>
                         <CheckBox Name="AutoClose" Content="После запуска оставить Zapret в фоне" ToolTip="Если запуск и проверка обновлений прошли успешно, через 8 секунд закроется только окно. Zapret продолжит работать. Нажми в окне, чтобы отменить отсчёт."/>
                         <Button Name="BetaButton" Content="Бета-версии   ▾" Padding="8,6" Margin="8,3" ToolTip="Показать или скрыть настройки предварительных обновлений."/>
-                        <Border Name="BetaPanel" Height="0" Opacity="0" IsEnabled="False" ClipToBounds="True" Margin="8,0" Background="#111827" CornerRadius="12">
+                        <Border Name="BetaPanel" Height="0" Opacity="0" IsEnabled="False" ClipToBounds="True" Margin="8,0" Background="#1B1B20" CornerRadius="12">
                             <StackPanel Name="BetaItems">
                                 <CheckBox Name="BetaZapret" Content="Получать бета-обновления Zapret" ToolTip="Включает тестовые версии движка Zapret, включая RC и Pre-release. Лаунчер обновляется отдельно."/>
                                 <CheckBox Name="BetaLauncher" Content="Получать бета-обновления RazZapret" ToolTip="Включает бета-версии, RC и Pre-release лаунчера. На обновления движка не влияет."/>
@@ -188,19 +154,20 @@
         </Grid>
 <StackPanel Name="Rules" MaxWidth="760" Visibility="Collapsed" Margin="4">
     <TextBlock FontSize="26" FontWeight="SemiBold" Margin="3,0">Сайты и приложения</TextBlock>
-    <Border CornerRadius="16" Style="{StaticResource Card}" Padding="12" Margin="0,12,0,4">
+    <Border CornerRadius="16" Background="#151518" Padding="12" Margin="0,12,0,4">
       <StackPanel>
         <TextBlock FontWeight="SemiBold" FontSize="18" Margin="4,0,0,6">Приложения и игры <Run Foreground="#FF535F" FontSize="13" FontWeight="Bold"> BETA</Run></TextBlock>
         <Button Name="CacheSites" Content="Кэш сайтов · скопировать домены" ToolTip="Скопировать адреса для расширения RazZapret в Chrome или Edge"/>
         <Button Name="AddApp" Content="＋ EXE или ярлык" Foreground="#52E4A1" ToolTip="Выбери EXE, простой ярлык Windows или URL игры Steam"/>
-        <TextBlock TextWrapping="Wrap" Margin="4,6,4,10" Foreground="#B0B0BD">Выбери «По EXE» и сохрани правила. Профиль будет работать только для выбранных программ. Для игры укажи файл самой игры.</TextBlock>
+        <CheckBox Name="StrictExe" Content="Только выбранные EXE" ToolTip="Включи, чтобы ограничить весь BAT выбранными программами. При пустом списке действует обычный BAT."/>
+        <TextBlock TextWrapping="Wrap" Foreground="#B0B0BD" Margin="6,4,6,8">По умолчанию сайты работают по правилам BAT, а «По EXE» добавляет правила для прямых соединений. Сохрани изменения.</TextBlock>
         <ScrollViewer Name="AppsScroll" MaxHeight="210" VerticalScrollBarVisibility="Hidden"><StackPanel Name="Apps"/></ScrollViewer>
       </StackPanel>
     </Border>
     <StackPanel Name="NetworkRules">
     <TextBlock FontSize="18" FontWeight="SemiBold" Margin="4,12,0,0">Правила сайтов</TextBlock>
     <TextBlock TextWrapping="Wrap" Foreground="#A9A9B6" Margin="4,4,0,14">Выбери режим для доменов приложения. Он действует во всех программах.</TextBlock>
-    <Border CornerRadius="16" Style="{StaticResource Card}" Padding="10,6">
+    <Border CornerRadius="16" Background="#151518" Padding="10,6">
         <StackPanel Name="Presets"/>
     </Border>
     <TextBlock FontSize="18" FontWeight="SemiBold" Margin="4,16,0,8">Добавить сайт</TextBlock>
