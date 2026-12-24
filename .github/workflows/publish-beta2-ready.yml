@@ -1,0 +1,38 @@
+name: Publish ready Beta 2 builds
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-beta2-ready.yml']
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 24682befa4c85be0937fcffdb9d2b70904f9c456
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 51604100910
+          github-token: ${{ github.token }}
+          name: Windows-x64
+          path: packages
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 51604100910
+          github-token: ${{ github.token }}
+          name: Linux-x64
+          path: packages
+      - name: Publish completed builds
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: 24682befa4c85be0937fcffdb9d2b70904f9c456
+        run: |
+          zip -j packages/browser-cache.zip browser-cache/*
+          if gh release view v0.4.1-beta.2 >/dev/null 2>&1; then
+            exit 0
+          fi
+          gh release create v0.4.1-beta.2 packages/browser-cache.zip packages/RazZapret.exe packages/RazZapret-Linux-x64.tar.gz --target "$SOURCE_SHA" --title "RazZapret 0.4.1 Beta 2" --notes-file RELEASE.md --prerelease --latest=false
