@@ -14,7 +14,7 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Web.Script.Serialization;
 using System.Collections.Generic;
-[assembly: AssemblyVersion("0.4.1.2")]
+[assembly: AssemblyVersion("0.4.1.3")]
 class App {
     static string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"RazZapret");
     static string data = Path.Combine(root,"engine");
@@ -109,14 +109,18 @@ class App {
             try{return opt.activeSince==p.StartTime.ToUniversalTime().Ticks?opt.activeBat:null;}catch{return null;}
         }
     }
+    static string StatusCaption(bool active,bool checking){
+        if(checking)return "Идёт проверка BAT";
+        return active?"Zapret работает":"Zapret отключён";
+    }
     static void Status(){
         bool active=Running()!=null;
         int state=comparing?2:active?1:0;
         var button=Btn("StartBtn");
         button.Content=opt.removed?"Установить Zapret":paused?"Отменить возврат":active?"Отключить":"Запустить";
         button.Background=Paint(active?"#FF5265":"#39E997");
-        Find<TextBlock>("VersionLabel").Text=opt.removed?"Лаунчер сохранён":"Zapret  "+opt.version;
-        Find<TextBlock>("Status").Text=opt.removed?"Zapret удалён":comparing?"Проверка BAT":paused?"Пауза при VPN":active?(filtering?(opt.strictExe?"Zapret · только выбранные EXE":"Zapret · сайты и приложения"):"Zapret работает"):"Остановлен";
+        Find<TextBlock>("VersionLabel").Text=opt.removed?"Zapret удалён":paused?"Пауза при VPN":"Zapret  "+opt.version;
+        Find<TextBlock>("Status").Text=StatusCaption(active,comparing);
         string bat=active?Active():opt.profile;
         var label=Find<TextBlock>("Protocol");
         string protocol=null;
@@ -241,7 +245,7 @@ class App {
     static async Task<int> Probe(string url){
         try{
             var req=(HttpWebRequest)WebRequest.Create(url);
-            req.UserAgent="RazZapret/0.4.1-beta.2";
+            req.UserAgent="RazZapret/0.4.1";
             req.KeepAlive=false;
             req.AllowAutoRedirect=false;
             var task=req.GetResponseAsync();
@@ -360,7 +364,7 @@ class App {
         if(active)await Start(opt.profile);
         throw new IOException("Обновление отменено. "+failure.Message);
     }
-    const string LauncherTag="0.4.1-beta.2";
+    const string LauncherTag="0.4.1";
     // Compare the numeric version first, then alpha < beta < rc < stable.
     static Version Rank(string tag){
         var m=System.Text.RegularExpressions.Regex.Match(tag??"",
@@ -388,7 +392,7 @@ class App {
     static async Task<bool> Update(bool install,bool launcher){
         string repo=launcher?"ramslolx/razzapret":"Flowseal/zapret-discord-youtube";
         using(var web=new Client()){
-            web.Headers["User-Agent"]="RazZapret/0.4.1-beta.2";
+            web.Headers["User-Agent"]="RazZapret/0.4.1";
             bool beta=launcher?opt.betaLauncher:opt.betaZapret;
             string url="https://api.github.com/repos/"+repo+(beta?"/releases?per_page=30":"/releases/latest");
             string raw=null;
@@ -400,7 +404,7 @@ class App {
             if(raw==null){
                 Info("Ждём сеть и повторяем запрос к GitHub…");
                 await Task.Delay(2500);
-                web.Headers["User-Agent"]="RazZapret/0.4.1-beta.2";
+                web.Headers["User-Agent"]="RazZapret/0.4.1";
                 raw=await Task.Run(()=>web.DownloadString(url));
             }
             var releases=beta?json.Deserialize<Release[]>(raw):new[]{json.Deserialize<Release>(raw)};

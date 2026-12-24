@@ -169,7 +169,7 @@ def diagnose():
             continue
         try:
             start = time.monotonic()
-            req = urllib.request.Request("https://" + host, headers={"User-Agent": "RazZapret/0.4.1-beta.2"})
+            req = urllib.request.Request("https://" + host, headers={"User-Agent": "RazZapret/0.4.1"})
             with urllib.request.urlopen(req, timeout=4):
                 lines.append(f"{host} · HTTPS ✓ {int(1000*(time.monotonic()-start))} мс")
         except OSError as err:
@@ -212,7 +212,7 @@ class Launcher:
         self.testing = "--test-ui" in sys.argv
         self.service = None if self.testing else unit()
         self.running = active(self.service)
-        window.title("RazZapret 0.4.1 Beta 2")
+        window.title("RazZapret 0.4.1")
         window.geometry("630x735")
         window.minsize(465, 360)
         window.protocol("WM_DELETE_WINDOW", self.close)
@@ -221,7 +221,7 @@ class Launcher:
         except (OSError, ValueError):
             self.data = {}
         self.profiles = self.data.setdefault("profiles", {})
-        self.status = tk.StringVar(value="Служба активна" if self.running else "Остановлен")
+        self.status = tk.StringVar(value="Zapret работает" if self.running else "Zapret отключён")
         self.port = tk.StringVar(value=str(self.data.get("port", 1080)))
         self.options = {}
         self.mode = tk.StringVar(value=NATIVE if self.running else self.data.get("mode", NATIVE))
@@ -258,7 +258,7 @@ class Launcher:
                 b.bind(event, lambda _, action=callback: action() if not self.busy else None)
             return b
 
-        label("RazZapret    0.4.1 Beta 2", 20)
+        label("RazZapret    0.4.1", 20)
         self.planet = tk.Canvas(main, bg=BG, height=92, highlightthickness=0)
         self.planet.pack(fill="x")
         self.phase, self.speed, self.blend = 0., 0., 0.
@@ -442,7 +442,7 @@ class Launcher:
     def toggle(self):
         if self.paused:
             self.paused=False
-            self.status.set("Остановлен")
+            self.status.set("Zapret отключён")
             self.refresh()
             return
         self.switch(not self.running)
@@ -454,7 +454,7 @@ class Launcher:
             self.running=enable
             self.owned=enable
             self.paused=pausing
-            self.status.set("Пауза при VPN" if pausing else self.mode.get()+" · работает" if enable else "Остановлен")
+            self.status.set("Пауза при VPN" if pausing else "Zapret работает" if enable else "Zapret отключён")
             self.refresh()
             if closing:
                 self.closing=True
@@ -473,7 +473,7 @@ class Launcher:
                     raise ValueError("Сначала установи системную службу по ссылке ниже.")
                 if enable and active(self.service):
                     self.running=True
-                    self.status.set("Служба уже работает")
+                    self.status.set("Zapret работает")
                     self.refresh()
                     return
                 self.work(lambda:change_service(self.service,enable),finish)
@@ -512,7 +512,7 @@ class Launcher:
             try:
                 if self.running and self.mode.get()==NATIVE and not active(self.service):
                     self.running=self.owned=False
-                    self.status.set("Служба остановлена")
+                    self.status.set("Zapret отключён")
                     self.refresh()
                 on=self.pause.get() and vpn()
                 if self.paused and not on:
