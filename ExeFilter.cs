@@ -62,7 +62,33 @@ static class ExeFilter {
         catch(InvalidOperationException){return false;}
         catch(System.ComponentModel.Win32Exception){return false;}
     }
+    // Only the two fallback profiles use process ownership instead of the default IP allowlist.
+    static string AppProfiles(string script){
+        if(!script.Contains("--name=\"GameFilter TCP\""))return script;
+        const string tcp="80,443,5222,%GameFilterTCP%";
+        const string udp="443,3478-3481,%GameFilterUDP%";
+        script=script.Replace(",8443,%GameFilterTCP%",",8443,5222,%GameFilterTCP%")
+                     .Replace(",50000-50100,%GameFilterUDP%",",50000-50100,3478-3481,%GameFilterUDP%");
+        foreach(string protocol in new[]{"TCP","UDP"}){
+            string marker="--name=\"GameFilter "+protocol+"\"";
+            int start=script.IndexOf(marker,StringComparison.Ordinal);
+            if(start<0)throw new InvalidDataException("Нет профиля приложений "+protocol);
+            int end=script.IndexOf("--new",start,StringComparison.Ordinal);
+            if(end<0)end=script.Length;
+            string section=script.Substring(start,end-start);
+            string filter="--filter-"+protocol.ToLowerInvariant()+"=";
+            const string list="--ipset=\"%LISTS%ipset-all.txt\"";
+            if(!section.Contains("--import=i")||!section.Contains(list)||!section.Contains(filter+"%GameFilter"+protocol+"%"))
+                throw new InvalidDataException("Неизвестный формат GameFilter "+protocol);
+            section=section.Replace(filter+"%GameFilter"+protocol+"%",filter+(protocol=="TCP"?tcp:udp))
+                           .Replace(list,"")
+                           .Replace("--import=i","--import=h");
+            script=script.Substring(0,start)+section+script.Substring(end);
+        }
+        return script;
+    }
     public static string Prepare(string script,string luaPath){
+        script=AppProfiles(script);
         var names=new HashSet<string>();
         script=script.Replace("%YoutubeWSOptions%","").Replace("%YoutubeWSProfile%","");
         script=Regex.Replace(script,@"--lua-desync=(\w+)",match=>{

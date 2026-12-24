@@ -14,7 +14,7 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Web.Script.Serialization;
 using System.Collections.Generic;
-[assembly: AssemblyVersion("0.4.0.2")]
+[assembly: AssemblyVersion("0.4.1.1")]
 class App {
     static string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"RazZapret");
     static string data = Path.Combine(root,"engine");
@@ -240,7 +240,7 @@ class App {
     static async Task<int> Probe(string url){
         try{
             var req=(HttpWebRequest)WebRequest.Create(url);
-            req.UserAgent="RazZapret/0.4.0";
+            req.UserAgent="RazZapret/0.4.1-beta.1";
             req.KeepAlive=false;
             req.AllowAutoRedirect=false;
             var task=req.GetResponseAsync();
@@ -359,7 +359,7 @@ class App {
         if(active)await Start(opt.profile);
         throw new IOException("Обновление отменено. "+failure.Message);
     }
-    const string LauncherTag="0.4.0";
+    const string LauncherTag="0.4.1-beta.1";
     // Compare the numeric version first, then alpha < beta < rc < stable.
     static Version Rank(string tag){
         var m=System.Text.RegularExpressions.Regex.Match(tag??"",
@@ -387,7 +387,7 @@ class App {
     static async Task<bool> Update(bool install,bool launcher){
         string repo=launcher?"ramslolx/razzapret":"Flowseal/zapret-discord-youtube";
         using(var web=new Client()){
-            web.Headers["User-Agent"]="RazZapret/0.4.0";
+            web.Headers["User-Agent"]="RazZapret/0.4.1-beta.1";
             bool beta=launcher?opt.betaLauncher:opt.betaZapret;
             string url="https://api.github.com/repos/"+repo+(beta?"/releases?per_page=30":"/releases/latest");
             string raw=null;
@@ -399,7 +399,7 @@ class App {
             if(raw==null){
                 Info("Ждём сеть и повторяем запрос к GitHub…");
                 await Task.Delay(2500);
-                web.Headers["User-Agent"]="RazZapret/0.4.0";
+                web.Headers["User-Agent"]="RazZapret/0.4.1-beta.1";
                 raw=await Task.Run(()=>web.DownloadString(url));
             }
             var releases=beta?json.Deserialize<Release[]>(raw):new[]{json.Deserialize<Release>(raw)};
@@ -824,6 +824,40 @@ class App {
         Assign(domains.Where(host=>!keep.Contains(host)),-1,false);
     }
     static List<string> pendingExe=new List<string>();
+    static void LaunchApp(string path){
+        if(busy)return;
+        if(opt.removed||SteamGame(path)){
+            LaunchShortcut(path);
+            return;
+        }
+        bool selected=pendingExe.Contains(path);
+        if(!selected){
+            var choice=MessageBox.Show(win,
+                "Включить «По EXE» для "+AppName(path)+" и сохранить правила?\n\n"+
+                "Да — применить правила и запустить профиль для выбранных программ.\n"+
+                "Нет — просто открыть приложение.",
+                "Запуск приложения",MessageBoxButton.YesNoCancel,MessageBoxImage.Question);
+            if(choice==MessageBoxResult.Cancel)return;
+            if(choice==MessageBoxResult.No){LaunchShortcut(path);return;}
+            pendingExe.Add(path);
+            DrawApps();
+        }
+        Run(async delegate{
+            Page("Home");
+            bool changed=!opt.selectedExe.SequenceEqual(pendingExe);
+            if(changed)SaveSelection();
+            if(changed||!filtering||Running()==null)await Start(opt.profile);
+            LaunchShortcut(path);
+            Info("Профиль по EXE запущен. Подключение проверяй в самом приложении.");
+        });
+    }
+    static void SaveSelection(){
+        SaveRules();
+        var previous=opt.selectedExe;
+        opt.selectedExe=pendingExe.ToList();
+        try{Save();}
+        catch{opt.selectedExe=previous;throw;}
+    }
     static void DrawApps(){
         var list=Find<StackPanel>("Apps");
         list.Children.Clear();
@@ -859,8 +893,8 @@ class App {
                 DrawRules();
                 if(!opt.removed&&Running()!=null)Run(()=>Start(opt.profile));
             };
-            var start=Choice("Запустить",false,1);
-            start.Click+=delegate{try{LaunchShortcut(path);}catch(Exception e){MessageBox.Show(win,e.Message,"RazZapret");}};
+            var start=Choice(!opt.removed&&pendingExe.Contains(path)&&!opt.selectedExe.Contains(path)?"Сохранить и запустить":"Запустить",false,1);
+            start.Click+=delegate{try{LaunchApp(path);}catch(Exception e){MessageBox.Show(win,e.Message,"RazZapret");}};
             foreach(var button in new[]{remove,start}){DockPanel.SetDock(button,Dock.Right);row.Children.Add(button);}
             var title=Label(AppName(path));
             title.FontWeight=FontWeights.SemiBold;
@@ -869,8 +903,14 @@ class App {
             var details=new StackPanel{VerticalAlignment=VerticalAlignment.Center};
             details.Children.Add(title);
             var count=AppHosts(path).Length;
-            var hint=Label((SteamGame(path)?"Steam":"EXE")+(count==0?"  ·  Без доменов":"  ·  Доменов: "+count));
-            hint.Foreground=Paint("#B0B0BD");hint.FontSize=12;
+            bool dirty=pendingExe.Contains(path)!=opt.selectedExe.Contains(path);
+            string state=SteamGame(path)?"Steam":"EXE";
+            if(!opt.removed&&!SteamGame(path)){
+                state=pendingExe.Contains(path)?"По EXE · выбран":"По EXE выключено";
+                if(dirty)state="Изменения не сохранены";
+            }
+            var hint=Label(state+(count==0?"  ·  Без доменов":"  ·  Доменов: "+count));
+            hint.Foreground=Paint(dirty?"#FFCB65":pendingExe.Contains(path)?"#68E9BA":"#B0B0BD");hint.FontSize=12;
             details.Children.Add(hint);
             row.Children.Add(details);
             list.Children.Add(row);
@@ -923,7 +963,13 @@ class App {
         }
         if(opt.shortcuts.Contains(path,StringComparer.OrdinalIgnoreCase)){MessageBox.Show(win,"Этот ярлык уже добавлен.");return;}
         opt.shortcuts.Insert(0,path);
-        try{Save();DrawApps();Find<ScrollViewer>("AppsScroll").ScrollToTop();}catch(Exception e){opt.shortcuts.Remove(path);MessageBox.Show(win,e.Message);}
+        try{
+            Save();
+            if(!opt.removed&&LocalExe(path)&&MessageBox.Show(win,
+                "Выбрать "+AppName(path)+" для режима «По EXE»? После сохранения BAT будет работать только для выбранных программ.",
+                "Добавление приложения",MessageBoxButton.YesNo,MessageBoxImage.Question)==MessageBoxResult.Yes)
+                pendingExe.Add(path);
+            DrawApps();Find<ScrollViewer>("AppsScroll").ScrollToTop();}catch(Exception e){opt.shortcuts.Remove(path);MessageBox.Show(win,e.Message);}
     }
     static void ScrollSetup(){
         var view=Find<ScrollViewer>("Viewport");
@@ -1127,9 +1173,7 @@ class App {
             }
             Run(async delegate{
                 Page("Home");
-                SaveRules();
-                opt.selectedExe=pendingExe.ToList();
-                Save();
+                SaveSelection();
                 if(Running()!=null)await Start(opt.profile);
                 Info("Правила сохранены.");
             });
