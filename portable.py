@@ -159,6 +159,34 @@ def vpn():
     return False
 
 
+def youtube_available(port):
+    command = ["curl", "-q", "--fail", "--silent", "--max-time", "3", "--max-filesize", "262144"]
+    if port:
+        time.sleep(.2)
+        command.extend(["--noproxy", "", "--socks5-hostname", f"127.0.0.1:{port}"])
+    try:
+        data = subprocess.check_output(command + ["https://www.youtube.com/robots.txt"], timeout=3.2)
+        return b"YouTube" in data and b"User-agent:" in data
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def speed_report():
+    try:
+        result = subprocess.check_output([
+            "curl", "-q", "--silent", "--fail", "--max-time", "8", "--output", os.devnull,
+            "--write-out", "%{http_code} %{size_download} %{time_starttransfer} %{time_total} %{content_type}",
+            "https://proof.ovh.net/files/1Mb.dat"
+        ], timeout=9, text=True)
+        code, size, start, end, mime = result.split(maxsplit=4)
+        if code == "200" and int(size) == 1048576 and mime.startswith("application/octet-stream"):
+            speed = int(size) * 8 / max(.001, float(end) - float(start)) / 1e6
+            return f"Скорость сети · загрузка ≈ {speed:.1f} Мбит/с · OVH, 1 МиБ"
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    return "Скорость сети · не удалось измерить"
+
+
 def diagnose():
     lines = ["Служба: " + (unit() or "не установлена"), "VPN: " + ("обнаружен" if vpn() else "не обнаружен")]
     for host in ("discord.com", "api.github.com", "www.youtube.com"):
@@ -169,7 +197,7 @@ def diagnose():
             continue
         try:
             start = time.monotonic()
-            req = urllib.request.Request("https://" + host, headers={"User-Agent": "RazZapret/0.4.1"})
+            req = urllib.request.Request("https://" + host, headers={"User-Agent": "RazZapret/0.4.2"})
             with urllib.request.urlopen(req, timeout=4):
                 lines.append(f"{host} · HTTPS ✓ {int(1000*(time.monotonic()-start))} мс")
         except OSError as err:
@@ -185,6 +213,7 @@ def diagnose():
             lines.append("UDP · STUN ✓" if valid else "UDP · неожиданный ответ")
     except OSError:
         lines.append("UDP · нет ответа STUN")
+    lines.append(speed_report())
     lines.append("Для проверки голоса подключись к каналу Discord.")
     return "\n".join(lines)
 
@@ -212,7 +241,7 @@ class Launcher:
         self.testing = "--test-ui" in sys.argv
         self.service = None if self.testing else unit()
         self.running = active(self.service)
-        window.title("RazZapret 0.4.1")
+        window.title("RazZapret 0.4.2")
         window.geometry("630x735")
         window.minsize(465, 360)
         window.protocol("WM_DELETE_WINDOW", self.close)
@@ -258,12 +287,13 @@ class Launcher:
                 b.bind(event, lambda _, action=callback: action() if not self.busy else None)
             return b
 
-        label("RazZapret    0.4.1", 20)
+        label("RazZapret    0.4.2", 20)
         self.planet = tk.Canvas(main, bg=BG, height=92, highlightthickness=0)
         self.planet.pack(fill="x")
         self.phase, self.speed, self.blend = 0., 0., 0.
         self.animate()
         label("", 13).configure(textvariable=self.status)
+        self.connection_hint = label("", 10, MUTED)
         line = row()
         self.power = button(line, "Запустить", self.toggle, GREEN)
         button(line, "Диагностика сети", lambda: self.work(diagnose, self.report))
@@ -342,6 +372,8 @@ class Launcher:
         self.window.after(35, self.animate)
 
     def refresh(self):
+        if not self.running:
+            self.connection_hint.configure(text="")
         self.selector.configure(state="disabled" if self.running or self.paused or self.busy else "readonly")
         self.group.configure(state=self.selector.cget("state"))
         self.power.configure(text="Подождите…" if self.busy else "Отменить возврат" if self.paused
@@ -405,6 +437,8 @@ class Launcher:
         self.save_flags()
 
     def work(self,fn,done):
+        if self.busy:
+            return
         self.busy=True
         self.refresh()
         def background():
@@ -447,15 +481,28 @@ class Launcher:
             return
         self.switch(not self.running)
 
+    def check_youtube(self):
+        port = self.active_port if self.process else None
+        self.status.set("Проверяем YouTube…")
+        self.connection_hint.configure(text="")
+        def complete(ok):
+            if self.running:
+                self.status.set("Zapret работает" if ok else "Zapret не подключен")
+                self.connection_hint.configure(text="" if ok else "Проверьте подключение к интернету")
+        self.work(lambda: youtube_available(port), complete)
+
     def switch(self,enable,pausing=False,closing=False):
         if self.busy:
             return
         def finish(_):
             self.running=enable
             self.owned=enable
+            self.connection_hint.configure(text="")
             self.paused=pausing
             self.status.set("Пауза при VPN" if pausing else "Zapret работает" if enable else "Zapret отключён")
             self.refresh()
+            if enable and not closing:
+                self.check_youtube()
             if closing:
                 self.closing=True
                 self.window.destroy()
@@ -473,7 +520,7 @@ class Launcher:
                     raise ValueError("Сначала установи системную службу по ссылке ниже.")
                 if enable and active(self.service):
                     self.running=True
-                    self.status.set("Zapret работает")
+                    self.check_youtube()
                     self.refresh()
                     return
                 self.work(lambda:change_service(self.service,enable),finish)

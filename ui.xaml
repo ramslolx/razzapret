@@ -80,7 +80,7 @@
         <Button DockPanel.Dock="Right" Name="MaxBtn" Content="□" Padding="12,6" ToolTip="Развернуть или восстановить"/>
         <Button DockPanel.Dock="Right" Name="MinBtn" Content="─" Padding="11,6" ToolTip="Свернуть"/>
         <Image Name="Mark" Width="40" Height="40" Margin="5,0,10,0"/>
-        <TextBlock VerticalAlignment="Center" FontWeight="SemiBold" FontSize="21">RazZapret <Run Foreground="#A1A1AC" FontSize="13">  0.4.1</Run></TextBlock>
+        <TextBlock VerticalAlignment="Center" FontWeight="SemiBold" FontSize="21">RazZapret <Run Foreground="#A1A1AC" FontSize="13">  0.4.2</Run></TextBlock>
     </DockPanel>
     <ScrollViewer Name="Viewport" PanningMode="VerticalOnly" CanContentScroll="False" Grid.Row="1" VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled">
     <Grid Name="Body" Margin="4,4,4,6" MaxWidth="1250" VerticalAlignment="Center">
@@ -115,6 +115,7 @@
                             </Grid>
                         </Grid>
                         <TextBlock Name="Status" FontSize="24" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+                        <TextBlock Name="ConnectionHint" Text="Проверьте подключение к интернету" FontSize="12" Foreground="#FFCA42" HorizontalAlignment="Center" Visibility="Collapsed" Margin="0,3"/>
                         <TextBlock Name="Protocol" Foreground="#D0D0DC" FontSize="13" TextAlignment="Center" TextWrapping="Wrap" Margin="4,4"/>
                         <TextBlock Name="VersionLabel" Foreground="#ADADB3" HorizontalAlignment="Center" Margin="0,3,0,10"/>
                         <UniformGrid Columns="2">

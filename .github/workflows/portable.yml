@@ -1,6 +1,10 @@
 name: Portable
 on:
   workflow_call:
+    inputs:
+      target:
+        type: string
+        required: true
   pull_request:
     paths: ['.github/workflows/portable.yml', 'portable.py', 'test_portable.py']
 permissions:
@@ -10,12 +14,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-22.04
-            platform: Linux-x64
-          - os: macos-latest
-            platform: macOS-arm64
-    runs-on: ${{ matrix.os }}
+        platform: ${{ fromJSON(inputs.target || '["Linux-x64","macOS-arm64"]') }}
+    runs-on: ${{ matrix.platform == 'Linux-x64' && 'ubuntu-22.04' || 'macos-latest' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4

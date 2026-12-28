@@ -14,7 +14,7 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Web.Script.Serialization;
 using System.Collections.Generic;
-[assembly: AssemblyVersion("0.4.1.3")]
+[assembly: AssemblyVersion("0.4.2.0")]
 class App {
     static string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"RazZapret");
     static string data = Path.Combine(root,"engine");
@@ -109,13 +109,18 @@ class App {
             try{return opt.activeSince==p.StartTime.ToUniversalTime().Ticks?opt.activeBat:null;}catch{return null;}
         }
     }
+    static bool youtubeFailed,checkingYoutube;
     static string StatusCaption(bool active,bool checking){
         if(checking)return "Идёт проверка BAT";
+        if(active&&checkingYoutube)return "Проверяем YouTube…";
+        if(active&&youtubeFailed)return "Zapret не подключен";
         return active?"Zapret работает":"Zapret отключён";
     }
     static void Status(){
         bool active=Running()!=null;
-        int state=comparing?2:active?1:0;
+        bool failed=active&&!comparing&&youtubeFailed;
+        Find<TextBlock>("ConnectionHint").Visibility=failed?Visibility.Visible:Visibility.Collapsed;
+        int state=comparing||(active&&checkingYoutube)?2:active&&!failed?1:0;
         var button=Btn("StartBtn");
         button.Content=opt.removed?"Установить Zapret":paused?"Отменить возврат":active?"Отключить":"Запустить";
         button.Background=Paint(active?"#FF5265":"#39E997");
@@ -130,7 +135,7 @@ class App {
         label.Foreground=Paint(bat!=null&&!checkedBefore?"#FFC93C":"#D0D0DC");
         if(displayed==state)return;
         displayed=state;
-        var color=comparing?Color.FromRgb(255,201,60):active?Color.FromRgb(57,233,151):Color.FromRgb(255,67,86);
+        var color=state==2?Color.FromRgb(255,201,60):state==1?Color.FromRgb(57,233,151):Color.FromRgb(255,67,86);
         var anim=new ColorAnimationUsingKeyFrames();
         anim.KeyFrames.Add(new LinearColorKeyFrame(tint.Color,TimeSpan.Zero));
         anim.KeyFrames.Add(new EasingColorKeyFrame(color,TimeSpan.FromMilliseconds(620),new SineEase{EasingMode=EasingMode.EaseInOut}));
@@ -150,6 +155,8 @@ class App {
     static void Stop(){
         var p=Running();
         if(p!=null){p.Kill();p.WaitForExit();}
+        youtubeFailed=false;
+        checkingYoutube=false;
         filtering=false;
         ownerReader=null;
         if(!restarting)Status();
@@ -240,12 +247,61 @@ class App {
             opt.activeSince=current.StartTime.ToUniversalTime().Ticks;
         }
         if(!comparing)Save();
-        refresh=false;Status();
+        refresh=false;
+        if(!comparing)await CheckYoutube();
+        Status();
+    }
+    static async Task<double> DownloadSample(bool youtube){
+        string url=youtube?"https://www.youtube.com/robots.txt":"https://proof.ovh.net/files/1Mb.dat";
+        int limit=youtube?512:1048576;
+        int timeout=youtube?3000:8000;
+        var request=(HttpWebRequest)WebRequest.Create(url);
+        request.UserAgent="RazZapret/0.4.2";
+        request.AllowAutoRedirect=false;
+        request.CachePolicy=new System.Net.Cache.RequestCachePolicy(System.Net.Cache.RequestCacheLevel.NoCacheNoStore);
+        request.KeepAlive=false;
+        var download=Task.Run(async delegate{
+            try{
+                using(var response=(HttpWebResponse)await request.GetResponseAsync())
+                using(var stream=response.GetResponseStream()){
+                    if(response.StatusCode!=HttpStatusCode.OK)return 0d;
+                    if(!youtube&&!response.ContentType.StartsWith("application/octet-stream",StringComparison.OrdinalIgnoreCase))return 0d;
+                    var buffer=new byte[Math.Min(limit,32768)];
+                    var watch=Stopwatch.StartNew();
+                    int total=0;
+                    while(total<limit){
+                        int read=await stream.ReadAsync(buffer,youtube?total:0,Math.Min(limit-total,buffer.Length));
+                        if(read==0)break;
+                        if(youtube){
+                            total+=read;
+                            string prefix=System.Text.Encoding.UTF8.GetString(buffer,0,total);
+                            if(prefix.Contains("YouTube")&&prefix.Contains("User-agent:"))return 1d;
+                            continue;
+                        }
+                        total+=read;
+                    }
+                    if(youtube||total!=limit)return 0d;
+                    return total*8d/Math.Max(.001,watch.Elapsed.TotalSeconds)/1000000d;
+                }
+            }catch(WebException){return 0d;}
+             catch(IOException){return 0d;}
+             catch(ObjectDisposedException){return 0d;}
+        });
+        if(await Task.WhenAny(download,Task.Delay(timeout))==download)return await download;
+        request.Abort();
+        return 0;
+    }
+    static async Task CheckYoutube(){
+        checkingYoutube=true;
+        youtubeFailed=false;
+        Status();
+        try{youtubeFailed=await DownloadSample(true)==0;}
+        finally{checkingYoutube=false;Status();}
     }
     static async Task<int> Probe(string url){
         try{
             var req=(HttpWebRequest)WebRequest.Create(url);
-            req.UserAgent="RazZapret/0.4.1";
+            req.UserAgent="RazZapret/0.4.2";
             req.KeepAlive=false;
             req.AllowAutoRedirect=false;
             var task=req.GetResponseAsync();
@@ -260,6 +316,7 @@ class App {
         comparing=true;
         try{Status();await CompareCore();}
         finally{comparing=false;Status();Save();}
+        if(Running()!=null)await CheckYoutube();
     }
     static async Task CompareCore(){
         long fastest=Int64.MaxValue;
@@ -364,7 +421,7 @@ class App {
         if(active)await Start(opt.profile);
         throw new IOException("Обновление отменено. "+failure.Message);
     }
-    const string LauncherTag="0.4.1";
+    const string LauncherTag="0.4.2";
     // Compare the numeric version first, then alpha < beta < rc < stable.
     static Version Rank(string tag){
         var m=System.Text.RegularExpressions.Regex.Match(tag??"",
@@ -392,7 +449,7 @@ class App {
     static async Task<bool> Update(bool install,bool launcher){
         string repo=launcher?"ramslolx/razzapret":"Flowseal/zapret-discord-youtube";
         using(var web=new Client()){
-            web.Headers["User-Agent"]="RazZapret/0.4.1";
+            web.Headers["User-Agent"]="RazZapret/0.4.2";
             bool beta=launcher?opt.betaLauncher:opt.betaZapret;
             string url="https://api.github.com/repos/"+repo+(beta?"/releases?per_page=30":"/releases/latest");
             string raw=null;
@@ -404,7 +461,7 @@ class App {
             if(raw==null){
                 Info("Ждём сеть и повторяем запрос к GitHub…");
                 await Task.Delay(2500);
-                web.Headers["User-Agent"]="RazZapret/0.4.1";
+                web.Headers["User-Agent"]="RazZapret/0.4.2";
                 raw=await Task.Run(()=>web.DownloadString(url));
             }
             var releases=beta?json.Deserialize<Release[]>(raw):new[]{json.Deserialize<Release>(raw)};
@@ -474,7 +531,7 @@ class App {
         if(launch){
             if(opt.selectedExe.Count==0&&opt.test&&(DateTime.UtcNow-opt.last).TotalDays>=7){await Compare();if(messages.Count>0)Info(msg);}
             else if(Running()==null)await Start(opt.profile);
-            if(!pending&&messages.Count==0)ScheduleClose();
+            if(!youtubeFailed&&!pending&&messages.Count==0)ScheduleClose();
         }
     }
 
@@ -1100,6 +1157,9 @@ class App {
             }
             bool received=await udp;
             NetworkRow("UDP · STUN",received?"Получен ответ stun.l.google.com":"Ответ не получен. Проверь подключение и повтори тест.",received);
+            summary.Text="Измеряем скорость загрузки…";
+            double speed=await DownloadSample(false);
+            NetworkRow("Скорость сети",speed>0?"Загрузка ≈ "+speed.ToString("0.0")+" Мбит/с · OVH, 1 МиБ":"Не удалось измерить скорость загрузки. Повтори проверку.",speed>0);
             string bat=Active();
             if(bat!=null){opt.protocols[bat]=ProtocolLabel(results.Count(r=>r.Contains("HTTPS ✓")),received);Save();}
             summary.Text="Проверка завершена · "+DateTime.Now.ToString("HH:mm")+"   ·   Для проверки голоса зайди в канал Discord.";
@@ -1941,7 +2001,7 @@ try {
 
                 SetupTray();
                 Find<Button>("CloseBtn").Click+=delegate{win.Close();};
-                Find<Button>("StartBtn").Click+=delegate{Run(async delegate{if(opt.removed){Restore();return;}if(paused){paused=false;Status();Info("Возврат отменён.");return;}if(Running()!=null){Stop();Info("Zapret остановлен");return;}Info("Запускаем "+opt.profile+"…");await Start(opt.profile);Info("Активен "+opt.profile);});};
+                Find<Button>("StartBtn").Click+=delegate{Run(async delegate{if(opt.removed){Restore();return;}if(paused){paused=false;Status();Info("Возврат отменён.");return;}if(Running()!=null){Stop();Info("Zapret остановлен");return;}Info("Запускаем "+opt.profile+"…");await Start(opt.profile);Info(youtubeFailed?"YouTube не ответил за время проверки.":"Активен "+opt.profile);});};
                 Find<Button>("TestBtn").Click+=delegate{Run(Compare);};
                 Find<Button>("UpdateBtn").Click+=delegate{Run(()=>Check(false));};
                 Editor();Library();

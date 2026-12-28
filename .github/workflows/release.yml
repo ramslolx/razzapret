@@ -1,4 +1,4 @@
-name: Release 0.4.1
+name: Release 0.4.2
 on:
   push:
     branches: [main]
@@ -6,8 +6,14 @@ on:
 permissions:
   contents: read
 jobs:
-  portable:
+  linux:
     uses: ./.github/workflows/portable.yml
+    with:
+      target: '["Linux-x64"]'
+  mac:
+    uses: ./.github/workflows/portable.yml
+    with:
+      target: '["macOS-arm64"]'
   windows:
     runs-on: windows-latest
     steps:
@@ -27,7 +33,7 @@ jobs:
           path: RazZapret.exe
           if-no-files-found: error
   release:
-    needs: [windows, portable]
+    needs: [windows, linux]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -37,9 +43,23 @@ jobs:
         with:
           path: packages
           merge-multiple: true
-      - name: Publish RazZapret 0.4.1
+      - name: Publish RazZapret 0.4.2
         run: |
           zip -j packages/browser-cache.zip browser-cache/*
-          gh release create v0.4.1 packages/browser-cache.zip packages/RazZapret.exe packages/RazZapret-Linux-x64.tar.gz packages/RazZapret-macOS-arm64.zip --target "$GITHUB_SHA" --title "RazZapret 0.4.1" --notes-file RELEASE.md --latest
+          gh release create v0.4.2 packages/browser-cache.zip packages/RazZapret.exe packages/RazZapret-Linux-x64.tar.gz --target "$GITHUB_SHA" --title "RazZapret 0.4.2" --notes-file RELEASE.md --latest
         env:
+          GH_TOKEN: ${{ github.token }}
+
+  attach-mac:
+    needs: [release, mac]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: macOS-arm64
+      - run: gh release upload v0.4.2 RazZapret-macOS-arm64.zip
+        env:
+          GH_REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
