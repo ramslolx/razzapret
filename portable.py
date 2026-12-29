@@ -171,6 +171,17 @@ def youtube_available(port):
         return False
 
 
+def connection_state(port):
+    if youtube_available(port):
+        return True, True
+    try:
+        request = urllib.request.Request("https://www.gstatic.com/generate_204", headers={"Cache-Control": "no-cache"})
+        with urllib.request.urlopen(request, timeout=1.5) as response:
+            return False, response.status == 204 and response.geturl() == request.full_url
+    except (OSError, ValueError):
+        return False, False
+
+
 def speed_report():
     try:
         result = subprocess.check_output([
@@ -197,7 +208,7 @@ def diagnose():
             continue
         try:
             start = time.monotonic()
-            req = urllib.request.Request("https://" + host, headers={"User-Agent": "RazZapret/0.4.2"})
+            req = urllib.request.Request("https://" + host, headers={"User-Agent": "RazZapret/0.4.3"})
             with urllib.request.urlopen(req, timeout=4):
                 lines.append(f"{host} · HTTPS ✓ {int(1000*(time.monotonic()-start))} мс")
         except OSError as err:
@@ -237,11 +248,14 @@ class Launcher:
         self.window, self.process = window, None
         self.busy = self.paused = self.owned = False
         self.events = queue.Queue()
+        self.network_generation = 0
+        self.network_timer = None
+        self.offline = False
         self.closing = False
         self.testing = "--test-ui" in sys.argv
         self.service = None if self.testing else unit()
         self.running = active(self.service)
-        window.title("RazZapret 0.4.2")
+        window.title("RazZapret 0.4.3")
         window.geometry("630x735")
         window.minsize(465, 360)
         window.protocol("WM_DELETE_WINDOW", self.close)
@@ -287,7 +301,7 @@ class Launcher:
                 b.bind(event, lambda _, action=callback: action() if not self.busy else None)
             return b
 
-        label("RazZapret    0.4.2", 20)
+        label("RazZapret    0.4.3", 20)
         self.planet = tk.Canvas(main, bg=BG, height=92, highlightthickness=0)
         self.planet.pack(fill="x")
         self.phase, self.speed, self.blend = 0., 0., 0.
@@ -340,12 +354,14 @@ class Launcher:
         link.bind("<Button-1>",lambda _:webbrowser.open("https://github.com/ramslolx/razzapret/releases"))
         self.refresh()
         window.after(300, self.monitor)
+        if self.running and not self.testing:
+            self.check_youtube()
         if "--login" in sys.argv and not self.running and not self.testing:
             window.after(700, self.toggle)
 
     def animate(self):
         canvas = self.planet
-        target = 1 if self.running else 0
+        target = 1 if self.running and not self.offline else 0
         self.speed += (.14 * (target - self.speed))
         self.blend += (.14 * (target - self.blend))
         self.phase += self.speed*.06
@@ -373,6 +389,7 @@ class Launcher:
 
     def refresh(self):
         if not self.running:
+            self.cancel_network_check()
             self.connection_hint.configure(text="")
         self.selector.configure(state="disabled" if self.running or self.paused or self.busy else "readonly")
         self.group.configure(state=self.selector.cget("state"))
@@ -481,15 +498,52 @@ class Launcher:
             return
         self.switch(not self.running)
 
+    def cancel_network_check(self):
+        self.network_generation += 1
+        self.offline = False
+        if self.network_timer is not None:
+            self.window.after_cancel(self.network_timer)
+            self.network_timer = None
+
     def check_youtube(self):
-        port = self.active_port if self.process else None
-        self.status.set("Проверяем YouTube…")
+        self.cancel_network_check()
+        self.status.set("Проверяем подключение…")
         self.connection_hint.configure(text="")
-        def complete(ok):
-            if self.running:
-                self.status.set("Zapret работает" if ok else "Zapret не подключен")
-                self.connection_hint.configure(text="" if ok else "Проверьте подключение к интернету")
-        self.work(lambda: youtube_available(port), complete)
+        self.poll_connection(self.network_generation, True)
+
+    def poll_connection(self, generation, first=False):
+        if generation != self.network_generation or not self.running or self.closing:
+            return
+        started = time.monotonic()
+        port = self.active_port if self.process else None
+        results = queue.Queue()
+
+        def run():
+            try:
+                results.put(connection_state(port))
+            except Exception:
+                results.put((False, False))
+
+        def complete():
+            if generation != self.network_generation or not self.running or self.closing:
+                return
+            if results.empty():
+                self.network_timer = self.window.after(100, complete)
+                return
+            youtube, online = results.get_nowait()
+            self.offline = not online and not first
+            if online:
+                self.status.set("Zapret работает")
+                self.connection_hint.configure(text="" if youtube else "YouTube не ответил. Интернет доступен.")
+            elif self.offline:
+                self.status.set("Zapret недоступен")
+                self.connection_hint.configure(text="Проверьте подключение к интернету")
+            interval = 60 if online else 5
+            delay = max(100, int(1000 * (interval - (time.monotonic() - started))))
+            self.network_timer = self.window.after(delay, self.poll_connection, generation)
+
+        threading.Thread(target=run, daemon=True).start()
+        self.network_timer = self.window.after(100, complete)
 
     def switch(self,enable,pausing=False,closing=False):
         if self.busy:

@@ -45,4 +45,21 @@ $saved=$j.Deserialize([IO.File]::ReadAllText($tempFile),$opt.GetType())
 if(!$saved.betaZapret -or $saved.betaLauncher){throw 'saved channels'}
 Remove-Item -LiteralPath $tempFile
 'UI and settings passed'
+$apply=$t.GetMethod('ApplyConnection',$flags)
+$interval=$t.GetMethod('PollSeconds',$flags)
+function Check-ConnectionState([bool]$youtube,[bool]$online,[bool]$first,[bool]$offline,[int]$seconds){
+    $apply.Invoke($null,@($youtube,$online,$first))
+    if($t.GetField('offline',$flags).GetValue($null) -ne $offline){throw 'Wrong offline status'}
+    if($t.GetField('checkingNetwork',$flags).GetValue($null) -ne ($first -and !$online)){throw 'Startup grace period'}
+    if($t.GetField('youtubeUnavailable',$flags).GetValue($null) -ne ($online -and !$youtube)){throw 'YouTube-only outage'}
+    if($interval.Invoke($null,@($online)) -ne $seconds){throw 'Wrong retry interval'}
+}
+Check-ConnectionState $false $false $true  $false 5
+Check-ConnectionState $false $false $false $true  5
+Check-ConnectionState $true  $true  $false $false 60
+Check-ConnectionState $false $true  $false $false 60
+Check-ConnectionState $false $false $false $true  5
+$t.GetMethod('EndMonitoring',$flags).Invoke($null,@())
+if($t.GetField('offline',$flags).GetValue($null)){throw 'Stale connection status'}
+'Network transitions passed'
 $w.Close()
