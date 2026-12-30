@@ -43,6 +43,41 @@ if($w.FindName('BetaPanel').IsEnabled -or !$opt.betaZapret -or $opt.betaLauncher
 $tempFile=$t.GetField('file',$flags).GetValue($null)
 $saved=$j.Deserialize([IO.File]::ReadAllText($tempFile),$opt.GetType())
 if(!$saved.betaZapret -or $saved.betaLauncher){throw 'saved channels'}
+$logs=$tempFile+'.logs'
+$t.GetField('logDir',$flags).SetValue($null,$logs)
+$t.GetMethod('SetupLog',$flags).Invoke($null,@())
+$log=$t.GetMethod('Log',$flags)
+$log.Invoke($null,@('disabled'))
+if(Test-Path $logs){throw 'log created without consent'}
+$box=$w.FindName('LogEnabled')
+$box.IsChecked=$true
+Click-Control LogEnabled
+$path=Join-Path $logs 'RazZapret.txt'
+$log.Invoke($null,@('first-run'))
+$saved=$j.Deserialize([IO.File]::ReadAllText($tempFile),$opt.GetType())
+if(!$saved.logSid -or !(Test-Path $path)){throw 'no persistence'}
+$t.GetField('opt',$flags).SetValue($null,$saved)
+$t.GetField('recording',$flags).SetValue($null,$false)
+$w=[Windows.Markup.XamlReader]::Load($a.GetManifestResourceStream('ui'))
+$t.GetField('win',$flags).SetValue($null,$w)
+$t.GetMethod('SetupLog',$flags).Invoke($null,@())
+$log.Invoke($null,@('second-run'))
+$t.GetMethod('LogFailure',$flags).Invoke($null,@([Exception]::new('private-value'),'test'))
+$body=[IO.File]::ReadAllText($path)
+if(!$body.Contains('first-run') -or !$body.Contains('second-run') -or !$body.Contains('Exception') -or $body.Contains('private-value')){throw 'log content'}
+[IO.File]::WriteAllText($path,('x'*4194304))
+$log.Invoke($null,@('rotated'))
+if(!(Test-Path ($path+'.old'))){throw 'rotation'}
+$box=$w.FindName('LogEnabled')
+$box.IsChecked=$false
+Click-Control LogEnabled
+$before=[IO.File]::ReadAllText($path)
+$log.Invoke($null,@('disabled'))
+if($saved.logSid -or $before -ne [IO.File]::ReadAllText($path)){throw 'stop'}
+$t.GetMethod('DeleteLog',$flags).Invoke($null,@())
+if((Test-Path $path) -or (Test-Path ($path+'.old'))){throw 'delete'}
+[IO.Directory]::Delete($logs)
+'Log default, resume, privacy, rotation, stop and delete passed'
 Remove-Item -LiteralPath $tempFile
 'UI and settings passed'
 $apply=$t.GetMethod('ApplyConnection',$flags)

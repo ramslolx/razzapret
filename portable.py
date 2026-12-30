@@ -208,7 +208,7 @@ def diagnose():
             continue
         try:
             start = time.monotonic()
-            req = urllib.request.Request("https://" + host, headers={"User-Agent": "RazZapret/0.4.3"})
+            req = urllib.request.Request("https://" + host, headers={"User-Agent": "RazZapret/0.4.4"})
             with urllib.request.urlopen(req, timeout=4):
                 lines.append(f"{host} · HTTPS ✓ {int(1000*(time.monotonic()-start))} мс")
         except OSError as err:
@@ -243,6 +243,35 @@ def login(enable):
                                           ProgramArguments=args + ["--login"])))
 
 
+class Journal:
+    def __init__(self, path, enabled=False):
+        self.path = path
+        self.old = path.with_suffix(".txt.old")
+        self.enabled = enabled
+        self.error = ""
+
+    def write(self, event, err=None):
+        if not self.enabled:
+            return
+        try:
+            self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            if self.path.exists() and self.path.stat().st_size >= 4194304:
+                self.path.replace(self.old)
+            if err is not None:
+                event += " / " + type(err).__name__ + " errno=" + str(getattr(err, "errno", None))
+            with self.path.open("a", encoding="utf-8") as out:
+                out.write(time.strftime("%Y-%m-%dT%H:%M:%S%z  ") + event + "\n")
+        except OSError as exc:
+            self.enabled = False
+            self.error = "Запись прервана: " + type(exc).__name__ + ". Проверь место на диске."
+
+    def delete(self):
+        if not self.enabled:
+            for path in (self.old, self.path):
+                path.unlink(missing_ok=True)
+            self.error = ""
+
+
 class Launcher:
     def __init__(self, window):
         self.window, self.process = window, None
@@ -255,7 +284,7 @@ class Launcher:
         self.testing = "--test-ui" in sys.argv
         self.service = None if self.testing else unit()
         self.running = active(self.service)
-        window.title("RazZapret 0.4.3")
+        window.title("RazZapret 0.4.4")
         window.geometry("630x735")
         window.minsize(465, 360)
         window.protocol("WM_DELETE_WINDOW", self.close)
@@ -263,6 +292,14 @@ class Launcher:
             self.data = json.loads(CONFIG.read_text(encoding="utf-8")) if not self.testing else {}
         except (OSError, ValueError):
             self.data = {}
+        self.journal = Journal(CONFIG.parent / "logs" / "RazZapret.txt", self.data.get("logging") is True)
+        self.journal.write("Запуск RazZapret 0.4.4")
+        report_exception = window.report_callback_exception
+        def report_error(kind, error, trace):
+            self.journal.write("Ошибка интерфейса", error)
+            report_exception(kind, error, trace)
+        window.report_callback_exception = report_error
+        self.logging = tk.BooleanVar(value=self.journal.enabled)
         self.profiles = self.data.setdefault("profiles", {})
         self.status = tk.StringVar(value="Zapret работает" if self.running else "Zapret отключён")
         self.port = tk.StringVar(value=str(self.data.get("port", 1080)))
@@ -298,10 +335,10 @@ class Launcher:
                          cursor="hand2", font=("Helvetica", 11, "bold"), takefocus=1)
             b.pack(side="left", fill="x", expand=True, padx=3)
             for event in ("<Button-1>", "<Return>", "<space>"):
-                b.bind(event, lambda _, action=callback: action() if not self.busy else None)
+                b.bind(event, lambda _, action=callback: self.action(b.cget("text"), action) if not self.busy else None)
             return b
 
-        label("RazZapret    0.4.3", 20)
+        label("RazZapret    0.4.4", 20)
         self.planet = tk.Canvas(main, bg=BG, height=92, highlightthickness=0)
         self.planet.pack(fill="x")
         self.phase, self.speed, self.blend = 0., 0., 0.
@@ -327,8 +364,19 @@ class Launcher:
         if MAC:
             self.login = tk.BooleanVar(value=AGENT.exists())
             option("При входе в macOS", self.login, self.set_login, "Открывать лаунчер и запускать выбранный режим при входе в систему.")
+        prefs = row()
+        option("Сбор данных и ошибок", self.logging, self.toggle_log, "Только действия в RazZapret и ошибки. После запуска запись продолжится на этом компьютере.")
+        self.log_panel = row()
+        self.log_label = tk.Label(self.log_panel, bg=BG, fg=MUTED, wraplength=410, justify="left")
+        self.log_label.pack(fill="x")
+        self.log_path = tk.Label(self.log_panel, bg=BG, fg=GREEN, wraplength=410, cursor="hand2", justify="left")
+        self.log_path.pack(fill="x")
+        self.log_path.bind("<Button-1>", self.open_log)
+        self.log_delete = ttk.Button(self.log_panel, text="Удалить журнал", command=self.delete_log)
+        self.log_delete.pack()
         self.group = ttk.Combobox(main, state="readonly", values=list(self.profiles))
         self.group.pack(fill="x", pady=4)
+        self.show_log()
         self.group.bind("<<ComboboxSelected>>", self.load_profile)
         line = row()
         button(line, "Сохранить профиль", self.save_profile)
@@ -357,7 +405,22 @@ class Launcher:
         if self.running and not self.testing:
             self.check_youtube()
         if "--login" in sys.argv and not self.running and not self.testing:
-            window.after(700, self.toggle)
+            self.pending_login = window.after(700, self.login_start)
+
+    pending_login = None
+
+    def login_start(self):
+        self.pending_login = None
+        if not (self.running or self.paused or self.closing or self.busy):
+            self.switch(True)
+
+    def action(self, title, callback):
+        self.journal.write("Действие: " + title)
+        try:
+            callback()
+        except OSError as exc:
+            self.journal.write("Ошибка действия", exc)
+            self.status.set("Проверь доступ к файлам и место на диске.")
 
     def animate(self):
         canvas = self.planet
@@ -407,8 +470,57 @@ class Launcher:
         return dict(mode=self.mode.get(), port=self.port.get(), sites=self.sites.get("1.0","end").strip(),
                     apps=[k for k,v in self.options.items() if v.get()])
 
+    def show_log(self):
+        log = self.journal
+        if self.testing or not (self.logging.get() or log.error or log.path.exists() or log.old.exists()):
+            self.log_panel.pack_forget()
+            return
+        self.log_panel.pack(before=self.group, fill="x", pady=4)
+        self.log_label.configure(text=log.error or ("Запись на этом компьютере" if log.enabled else "Запись остановлена"))
+        self.log_path.configure(text=str(log.path))
+        self.log_delete.configure(state="disabled" if self.logging.get() else "normal")
+
+    def open_log(self, _):
+        try:
+            subprocess.Popen(["open" if MAC else "xdg-open", str(self.journal.path.parent)])
+        except OSError:
+            self.window.clipboard_clear()
+            self.window.clipboard_append(str(self.journal.path))
+            self.status.set("Путь к журналу скопирован")
+
+    def delete_log(self):
+        if not self.logging.get() and messagebox.askyesno("RazZapret", "Удалить журнал и его предыдущую часть?"):
+            try:
+                self.journal.delete()
+            except OSError:
+                messagebox.showerror("RazZapret", "Не удалось удалить журнал")
+            self.show_log()
+
+    def toggle_log(self):
+        enabled = self.logging.get()
+        previous = self.data.get("logging", False)
+        self.data["logging"] = enabled
+        try:
+            self.write_settings()
+        except OSError as exc:
+            self.data["logging"] = previous
+            self.logging.set(previous)
+            self.journal.write("Ошибка сохранения настройки", exc)
+            messagebox.showerror("RazZapret", "Настройка журнала не сохранена")
+            return
+        self.journal.error = ""
+        if not enabled:
+            self.journal.write("Запись остановлена")
+        self.journal.enabled = enabled
+        self.journal.write("Начало записи RazZapret 0.4.4")
+        self.show_log()
+
     def save_flags(self):
         self.data.update(self.snapshot(), pause=self.pause.get())
+        self.write_settings()
+        self.journal.write("Настройки сохранены. Пауза при VPN: " + str(self.pause.get()))
+
+    def write_settings(self):
         CONFIG.parent.mkdir(parents=True,exist_ok=True)
         tmp = CONFIG.with_suffix(".tmp")
         tmp.write_text(json.dumps(self.data,ensure_ascii=False),encoding="utf-8")
@@ -491,6 +603,9 @@ class Launcher:
             self.status.set(f"В Telegram выбери SOCKS5 127.0.0.1:{self.active_port}")
 
     def toggle(self):
+        if self.pending_login is not None:
+            self.window.after_cancel(self.pending_login)
+            self.pending_login = None
         if self.paused:
             self.paused=False
             self.status.set("Zapret отключён")
@@ -531,6 +646,9 @@ class Launcher:
                 self.network_timer = self.window.after(100, complete)
                 return
             youtube, online = results.get_nowait()
+            if first or getattr(self, "last_connection", None) != (youtube, online, first):
+                self.journal.write(f"Сеть: интернет={online}, YouTube={youtube}")
+            self.last_connection = (youtube, online, first)
             self.offline = not online and not first
             if online:
                 self.status.set("Zapret работает")
@@ -548,7 +666,9 @@ class Launcher:
     def switch(self,enable,pausing=False,closing=False):
         if self.busy:
             return
+        self.journal.write("Запуск" if enable else "Пауза при VPN" if pausing else "Отключение")
         def finish(_):
+            self.journal.write("Движок запущен" if enable else "Движок остановлен")
             self.running=enable
             self.owned=enable
             self.connection_hint.configure(text="")
@@ -589,13 +709,17 @@ class Launcher:
                 self.process=None
             finish(None)
         except (OSError,ValueError,subprocess.SubprocessError) as exc:
+            self.journal.write("Ошибка переключения", exc)
             self.status.set(str(exc)[:90])
 
     def monitor(self):
+        if self.journal.error:
+            self.show_log()
         if not self.events.empty():
             done,result,err=self.events.get_nowait()
             self.busy=False
             if err:
+                self.journal.write("Ошибка фоновой операции", err)
                 self.paused=False
                 self.status.set("Действие отменено или нет прав." if isinstance(err,subprocess.SubprocessError) else str(err)[:90])
                 self.refresh()
@@ -607,6 +731,7 @@ class Launcher:
         if self.process and self.process.poll() is not None:
             self.process=None
             self.running=self.owned=False
+            self.journal.write("Неожиданная остановка tpws")
             self.status.set("tpws остановлен. Проверь порт и профиль.")
             self.refresh()
         if not self.busy and not self.testing:
@@ -633,6 +758,7 @@ class Launcher:
         if self.owned and self.running:
             self.switch(False,closing=True)
         else:
+            self.journal.write("Закрытие RazZapret")
             self.window.destroy()
 
 

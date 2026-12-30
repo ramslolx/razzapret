@@ -6,6 +6,34 @@ import portable as p
 
 
 class PortableTests(unittest.TestCase):
+    def test_login_never_stops_running_profile(self):
+        app = Mock(running=True, paused=False, closing=False, busy=False)
+        p.Launcher.login_start(app)
+        app.switch.assert_not_called()
+        app.running = False
+        p.Launcher.login_start(app)
+        app.switch.assert_called_once_with(True)
+
+    def test_journal(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/"logs"/"RazZapret.txt"
+            j = p.Journal(path)
+            j.write("off")
+            self.assertFalse(path.exists())
+            j.enabled = True
+            j.write("first", ValueError("private"))
+            j = p.Journal(path, True)
+            j.write("second")
+            content = path.read_text(encoding="utf-8")
+            self.assertIn("first / ValueError", content)
+            self.assertNotIn("private", content)
+            self.assertIn("second", content)
+            j.enabled = False
+            j.write("stop")
+            self.assertEqual(content, path.read_text(encoding="utf-8"))
+            j.delete()
+            self.assertFalse(path.exists())
+
     def test_domains(self):
         self.assertEqual(p.domains("github.com https://github.com/x"), ["github.com"])
         self.assertRaises(ValueError, p.domains, "bad")

@@ -14,7 +14,7 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Web.Script.Serialization;
 using System.Collections.Generic;
-[assembly: AssemblyVersion("0.4.3.0")]
+[assembly: AssemblyVersion("0.4.4.0")]
 class App {
     static string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"RazZapret");
     static string data = Path.Combine(root,"engine");
@@ -28,6 +28,7 @@ class App {
         public List<Preset> saved=new List<Preset>();
         public Dictionary<string,string[]> appDomains=new Dictionary<string,string[]>();
         public Dictionary<string,string> protocols=new Dictionary<string,string>();
+        public string logSid;
         public bool strictExe=false;
         public bool vpn=false,loginConfigured=false;
         public string activeBat;
@@ -49,6 +50,89 @@ class App {
     static System.Threading.Mutex mutexHandle;
     static T Find<T>(string name) where T:class { return win.FindName(name) as T; }
     static void Info(string s){Find<TextBlock>("Info").Foreground=Paint(updateAvailable&&s.Contains("доступно обновление")?"#39E997":"#B8B8BF");Find<TextBlock>("Detail").Text=s; Find<TextBlock>("Info").Text=s; }
+    static string logDir=Path.Combine(root,"Logs");
+    static string logFile {get{return Path.Combine(logDir,"RazZapret.txt");}}
+    static string LogUser(){using(var id=System.Security.Principal.WindowsIdentity.GetCurrent())return id.User.Value;}
+    static bool recording;
+    static string logError="";
+    static void Log(string value){
+        if(!recording)return;
+        try{
+            Directory.CreateDirectory(logDir);
+            var info=new FileInfo(logFile);
+            if(info.Exists&&info.Length>=4194304){
+                File.Delete(logFile+".old");
+                File.Move(logFile,logFile+".old");
+            }
+            File.AppendAllText(logFile,DateTimeOffset.Now.ToString("o")+"  "+value+Environment.NewLine);
+        }catch(Exception err){
+            recording=false;
+            logError="Запись прервана: "+err.GetType().Name+". Отключи сбор и проверь место на диске.";
+            if(win!=null)win.Dispatcher.BeginInvoke(new Action(LogView));
+        }
+    }
+    static void LogFailure(Exception error,[System.Runtime.CompilerServices.CallerMemberName]string operation=""){
+        if(!recording)return;
+        var cause=error.GetBaseException();
+        var network=cause as WebException;
+        Log("Ошибка "+operation+" / "+cause.GetType().Name+" 0x"+cause.HResult.ToString("X8")+(network==null?"":" "+network.Status));
+    }
+    static void LogView(){
+        bool exists=File.Exists(logFile)||File.Exists(logFile+".old");
+        bool enabled=Find<CheckBox>("LogEnabled").IsChecked==true;
+        Find<StackPanel>("LogPanel").Visibility=enabled||exists||logError!=""?Visibility.Visible:Visibility.Collapsed;
+        Find<TextBlock>("LogState").Text=logError!=""?logError:recording?"Запись на этом ПК. Продолжится при следующем запуске.":"Запись остановлена. Файл остаётся на этом ПК.";
+        Find<TextBlock>("LogPath").Text=logFile;
+        Btn("LogDelete").IsEnabled=exists&&!enabled;
+        Btn("LogCopy").IsEnabled=exists;
+    }
+    static void DeleteLog(){
+        if(recording)return;
+        File.Delete(logFile+".old");
+        File.Delete(logFile);
+        logError="";
+        LogView();
+    }
+    static void SetupLog(){
+        var box=Find<CheckBox>("LogEnabled");
+        box.IsChecked=recording=opt.logSid==LogUser();
+        Log("Запуск RazZapret "+LauncherTag);
+        LogView();
+        box.Click+=delegate{
+            string previous=opt.logSid;
+            bool next=box.IsChecked==true;
+            opt.logSid=next?LogUser():null;
+            try{Save();}
+            catch(Exception err){
+                opt.logSid=previous;
+                box.IsChecked=previous==LogUser();
+                LogFailure(err);
+                MessageBox.Show(win,"Настройка журнала не сохранена. Проверь доступ к папке и место на диске.");
+                return;
+            }
+            logError="";
+            if(!next)Log("Запись остановлена");
+            recording=next;
+            if(next)Log("Начало записи RazZapret "+LauncherTag);
+            LogView();
+        };
+        Find<TextBlock>("LogPath").MouseLeftButtonUp+=delegate{
+            try{OpenFromDesktop(logDir,root);}catch(Exception err){LogFailure(err);MessageBox.Show(win,err.Message);}
+        };
+        Btn("LogCopy").Click+=delegate{
+            try{Clipboard.SetText(logFile);}catch(Exception err){LogFailure(err);MessageBox.Show(win,err.Message);}
+        };
+        Btn("LogDelete").Click+=delegate{
+            if(MessageBox.Show(win,"Удалить журнал и его предыдущую часть?","RazZapret",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;
+            try{DeleteLog();}catch(Exception err){MessageBox.Show(win,err.Message);}
+        };
+        win.AddHandler(System.Windows.Controls.Primitives.ButtonBase.ClickEvent,new RoutedEventHandler(delegate(object sender,RoutedEventArgs e){
+            var control=e.OriginalSource as FrameworkElement;
+            if(!recording||control==null||control.Name==""||control.Name.StartsWith("Log")||control!=win.FindName(control.Name))return;
+            var check=control as CheckBox;
+            Log("Действие: "+control.Name+(check==null?"":" = "+check.IsChecked));
+        }),true);
+    }
     static void Save(){
         File.WriteAllText(file+".tmp",json.Serialize(opt));
         if(File.Exists(file)) File.Replace(file+".tmp",file,null);
@@ -63,9 +147,14 @@ class App {
             if(!File.Exists(Path.Combine(folder,name))) throw new IOException("Несовместимый архив Zapret");
         return folder;
     }
+    static bool IsRunning(){using(var process=Running())return process!=null;}
     static Process Running(){
-        return Process.GetProcessesByName("winws2").FirstOrDefault(p=>
-            String.Equals(EnginePath(p),Path.Combine(data,@"bin\winws2.exe"),StringComparison.OrdinalIgnoreCase));
+        Process match=null;
+        foreach(var p in Process.GetProcessesByName("winws2")){
+            if(match==null&&String.Equals(EnginePath(p),Path.Combine(data,@"bin\winws2.exe"),StringComparison.OrdinalIgnoreCase))match=p;
+            else p.Dispose();
+        }
+        return match;
     }
     static int lastScore;
     static bool comparing;
@@ -125,7 +214,7 @@ class App {
         return active?"Zapret работает":"Zapret отключён";
     }
     static void Status(){
-        bool active=Running()!=null;
+        bool active=IsRunning();
         bool failed=active&&!comparing&&offline;
         var hint=Find<TextBlock>("ConnectionHint");
         hint.Text=failed?"Проверьте подключение к интернету":"YouTube не ответил. Интернет доступен.";
@@ -143,7 +232,12 @@ class App {
         label.Text=opt.removed?"":bat==null?"BAT неизвестен":
             (active?"":"Выбран · ")+bat+"   ·   "+(checkedBefore?"Тест BAT · "+protocol:"Протоколы не проверены");
         label.Foreground=Paint(bat!=null&&!checkedBefore?"#FFC93C":"#D0D0DC");
+        if(!active&&monitoringNetwork&&!restarting){
+            Log("Движок завершился вне команды остановки");
+            EndMonitoring();
+        }
         if(displayed==state)return;
+        Log("Состояние: "+StatusCaption(active,comparing)+(paused?" (пауза VPN)":""));
         displayed=state;
         var color=state==2?Color.FromRgb(255,201,60):state==1?Color.FromRgb(57,233,151):Color.FromRgb(255,67,86);
         var anim=new ColorAnimationUsingKeyFrames();
@@ -163,8 +257,13 @@ class App {
         halo.Fill=glow;
     }
     static void Stop(){
-        var p=Running();
-        if(p!=null){p.Kill();p.WaitForExit();}
+        using(var p=Running()){
+            if(p!=null){
+                try{p.Kill();if(!p.WaitForExit(5000))throw new IOException("Движок не завершился за 5 секунд.");}
+                catch(InvalidOperationException){if(!p.HasExited)throw;}
+                Log("Движок остановлен");
+            }
+        }
         EndMonitoring();
         filtering=false;
         ownerReader=null;
@@ -232,6 +331,7 @@ class App {
         }finally{File.Delete(temp);}
     }
     static async Task Start(string name){
+        Log("Запуск профиля. Сравнение BAT: "+comparing);
         if(Hold())throw new IOException("VPN включён. Отключи VPN или отключи паузу в настройках.");
         if(!Directory.GetFiles(data,"general*.bat").Contains(Path.Combine(data,name)) ||
            name.IndexOfAny("&|<>^%!\"".ToCharArray())>=0) throw new Exception("Проверьте выбранный BAT");
@@ -248,12 +348,15 @@ class App {
         await LaunchProfile(script,allowed);
         filtering=allowed!=null;
         await Task.Delay(1500);
-        for(int i=0;i<6 && Running()==null;i++)await Task.Delay(250);
-        if(Running()==null) throw new Exception("Не удалось запустить "+name+". Откройте диагностику в меню Zapret.");
+        for(int i=0;i<6 && !IsRunning();i++)await Task.Delay(250);
+        if(!IsRunning()) throw new Exception("Не удалось запустить "+name+". Откройте диагностику в меню Zapret.");
         if(filtering&&ownerReader.IsCompleted){Stop();throw new IOException("Сбой связи с фильтром EXE.");}
         using(var current=Running()){
+            if(current==null)throw new IOException("Движок завершился во время запуска.");
+            try{opt.activeSince=current.StartTime.ToUniversalTime().Ticks;}
+            catch(InvalidOperationException){throw new IOException("Движок завершился во время запуска.");}
             opt.activeBat=name;
-            opt.activeSince=current.StartTime.ToUniversalTime().Ticks;
+            Log("Запуск успешен. Фильтр EXE: "+filtering);
         }
         if(!comparing)Save();
         refresh=false;
@@ -265,7 +368,7 @@ class App {
         int limit=youtube?512:1048576;
         int timeout=youtube?3000:8000;
         var request=(HttpWebRequest)WebRequest.Create(url);
-        request.UserAgent="RazZapret/0.4.3";
+        request.UserAgent="RazZapret/0.4.4";
         request.AllowAutoRedirect=false;
         request.CachePolicy=new System.Net.Cache.RequestCachePolicy(System.Net.Cache.RequestCacheLevel.NoCacheNoStore);
         request.KeepAlive=false;
@@ -314,6 +417,8 @@ class App {
     }
     static void ApplyConnection(bool youtube,bool online,bool first){
         // Give the network a second attempt at logon before displaying a failure.
+        if(first||checkingNetwork||offline==online||youtubeUnavailable!=(online&&!youtube))
+            Log("Сеть: интернет="+online+", YouTube="+youtube+", интервал="+PollSeconds(online)+" с");
         checkingNetwork=first&&!online;
         offline=!online&&!checkingNetwork;
         youtubeUnavailable=online&&!youtube;
@@ -332,11 +437,11 @@ class App {
             youtube=await DownloadSample(true)>0;
             if(generation!=networkGeneration)return;
             online=youtube||await InternetAvailable();
-        }catch(Exception ex){
+        }catch(Exception ex){LogFailure(ex);
             Debug.WriteLine(ex.Message);
         }
         if(generation!=networkGeneration)return;
-        if(Running()==null){EndMonitoring();Status();return;}
+        if(!IsRunning()){EndMonitoring();Status();return;}
         ApplyConnection(youtube,online,first);
         Status();
         int delay=Math.Max(100,PollSeconds(online)*1000-(int)watch.ElapsedMilliseconds);
@@ -345,13 +450,13 @@ class App {
     static async void ScheduleNetworkCheck(int generation,int delay){
         await Task.Delay(delay);
         if(generation!=networkGeneration)return;
-        if(Running()==null){EndMonitoring();Status();return;}
+        if(!IsRunning()){EndMonitoring();Status();return;}
         await RefreshConnection(generation,false);
     }
     static async Task<int> Probe(string url){
         try{
             var req=(HttpWebRequest)WebRequest.Create(url);
-            req.UserAgent="RazZapret/0.4.3";
+            req.UserAgent="RazZapret/0.4.4";
             req.KeepAlive=false;
             req.AllowAutoRedirect=false;
             var task=req.GetResponseAsync();
@@ -366,7 +471,7 @@ class App {
         comparing=true;
         try{Status();await CompareCore();}
         finally{comparing=false;Status();Save();}
-        if(Running()!=null)await BeginMonitoring();
+        if(IsRunning())await BeginMonitoring();
     }
     static async Task CompareCore(){
         long fastest=Int64.MaxValue;
@@ -378,7 +483,7 @@ class App {
                 if(Hold()){paused=true;throw new IOException("Сравнение приостановлено из-за VPN. После отключения вернём выбранный BAT.");}
                 Progress(45+50.0*report.Count/profile.Items.Count);
                 Info("Проверка "+name+" · "+(report.Count+1)+" / "+profile.Items.Count);
-                try{await Start(name);}catch(Exception e){report.Add(e.Message);continue;}
+                try{await Start(name);}catch(Exception e){LogFailure(e);report.Add(e.Message);continue;}
                 var watch=Stopwatch.StartNew();
                 var udp=CheckUdp();
                 int n=(await Task.WhenAll(Probe("https://github.com/"),Probe("https://discord.com/"),Probe("https://www.youtube.com/"),Probe("https://i.ytimg.com/vi/dQw4w9WgXcQ/default.jpg"))).Sum();
@@ -439,7 +544,7 @@ class App {
         Migrate(data,next);
         string previous=opt.version;
         string backup=data+"-"+Guid.NewGuid();
-        bool active=Running()!=null;
+        bool active=IsRunning();
         Stop();
         Exception failure=null;
         bool moved=false,installed=false;
@@ -456,7 +561,7 @@ class App {
             if(active)await Start(opt.profile);
             Save();
             Status();
-        }catch(Exception e){failure=e;}
+        }catch(Exception e){LogFailure(e);failure=e;}
         if(failure==null)return;
         if(installed){
             Stop();
@@ -471,7 +576,7 @@ class App {
         if(active)await Start(opt.profile);
         throw new IOException("Обновление отменено. "+failure.Message);
     }
-    const string LauncherTag="0.4.3";
+    const string LauncherTag="0.4.4";
     // Compare the numeric version first, then alpha < beta < rc < stable.
     static Version Rank(string tag){
         var m=System.Text.RegularExpressions.Regex.Match(tag??"",
@@ -499,7 +604,7 @@ class App {
     static async Task<bool> Update(bool install,bool launcher){
         string repo=launcher?"ramslolx/razzapret":"Flowseal/zapret-discord-youtube";
         using(var web=new Client()){
-            web.Headers["User-Agent"]="RazZapret/0.4.3";
+            web.Headers["User-Agent"]="RazZapret/0.4.4";
             bool beta=launcher?opt.betaLauncher:opt.betaZapret;
             string url="https://api.github.com/repos/"+repo+(beta?"/releases?per_page=30":"/releases/latest");
             string raw=null;
@@ -511,7 +616,7 @@ class App {
             if(raw==null){
                 Info("Ждём сеть и повторяем запрос к GitHub…");
                 await Task.Delay(2500);
-                web.Headers["User-Agent"]="RazZapret/0.4.3";
+                web.Headers["User-Agent"]="RazZapret/0.4.4";
                 raw=await Task.Run(()=>web.DownloadString(url));
             }
             var releases=beta?json.Deserialize<Release[]>(raw):new[]{json.Deserialize<Release>(raw)};
@@ -548,17 +653,17 @@ class App {
         var messages=new List<string>();
         bool launch=startup&&(opt.launch||login)&&allowLaunch;
         if(Hold()){
-            paused=paused||launch||Running()!=null;
-            if(Running()!=null)Stop();
+            paused=paused||launch||IsRunning();
+            if(IsRunning())Stop();
             Status();launch=false;
-        }else if(launch||(refresh&&Running()!=null)){
-            if(Running()==null||refresh){
+        }else if(launch||(refresh&&IsRunning())){
+            if(!IsRunning()||refresh){
                 Info("Запускаем "+opt.profile+"…");
                 try{await Start(opt.profile);}
-                catch(Exception e){launch=false;messages.Add(e.Message);}
+                catch(Exception e){LogFailure(e);launch=false;messages.Add(e.Message);}
             }
         }
-        if(startup&&!monitoringNetwork&&Running()!=null)await BeginMonitoring();
+        if(startup&&!monitoringNetwork&&IsRunning())await BeginMonitoring();
         bool install=startup?opt.update:updateAvailable;
         Btn("UpdateBtn").Content="Проверяем…";
         bool pending=false;
@@ -571,7 +676,7 @@ class App {
             }catch(WebException e){
                 var r=e.Response as HttpWebResponse;
                 messages.Add(title+(r==null?" — нет связи с GitHub. Проверь профиль и правила сайтов.":" — GitHub HTTP "+(int)r.StatusCode));
-            }catch(Exception e){messages.Add(title+" — "+e.Message);}
+            }catch(Exception e){LogFailure(e);messages.Add(title+" — "+e.Message);}
         }
         updateAvailable=pending;
         if(pending)Btn("UpdateBtn").Foreground=Paint("#39E997");
@@ -581,7 +686,7 @@ class App {
         Info(msg);
         if(launch){
             if(!offline&&!checkingNetwork&&opt.selectedExe.Count==0&&opt.test&&(DateTime.UtcNow-opt.last).TotalDays>=7){await Compare();if(messages.Count>0)Info(msg);}
-            else if(Running()==null)await Start(opt.profile);
+            else if(!IsRunning())await Start(opt.profile);
             if(!offline&&!checkingNetwork&&!pending&&messages.Count==0)ScheduleClose();
         }
     }
@@ -959,7 +1064,7 @@ class App {
             Page("Home");
             bool changed=!opt.selectedExe.SequenceEqual(pendingExe)||opt.strictExe!=StrictSelection();
             if(changed)SaveSelection();
-            if(changed||!filtering||Running()==null)await Start(opt.profile);
+            if(changed||!filtering||!IsRunning())await Start(opt.profile);
             LaunchShortcut(path);
             Info("Профиль запущен. Подключение проверяй в приложении.");
         });
@@ -999,7 +1104,7 @@ class App {
                     opt.appDomains.Remove(path);
                     if(!opt.removed)SaveRules();
                     Save();
-                }catch(Exception e){
+                }catch(Exception e){LogFailure(e);
                     if(!opt.shortcuts.Contains(path))opt.shortcuts.Insert(position,path);
                     if(hadCustom)opt.appDomains[path]=custom;
                     if(selectedBefore)opt.selectedExe.Add(path);
@@ -1009,10 +1114,10 @@ class App {
                 }
                 pendingExe.Remove(path);
                 DrawRules();
-                if(!opt.removed&&Running()!=null)Run(()=>Start(opt.profile));
+                if(!opt.removed&&IsRunning())Run(()=>Start(opt.profile));
             };
             var start=Choice(!opt.removed&&pendingExe.Contains(path)&&!opt.selectedExe.Contains(path)?"Сохранить и запустить":"Запустить",false,1);
-            start.Click+=delegate{try{LaunchApp(path);}catch(Exception e){MessageBox.Show(win,e.Message,"RazZapret");}};
+            start.Click+=delegate{try{LaunchApp(path);}catch(Exception e){LogFailure(e);MessageBox.Show(win,e.Message,"RazZapret");}};
             foreach(var button in new[]{remove,start}){DockPanel.SetDock(button,Dock.Right);row.Children.Add(button);}
             var title=Label(AppName(path));
             title.FontWeight=FontWeights.SemiBold;
@@ -1037,7 +1142,7 @@ class App {
             var actions=new WrapPanel{Margin=new Thickness(0,4,0,12)};
             var edit=Choice("Домены",false,0);
             edit.ToolTip=domains.Length==0?"Указать сайты":String.Join(", ",domains);
-            edit.Click+=delegate{try{ConfigureApp(path);}catch(Exception e){MessageBox.Show(win,e.Message);}};
+            edit.Click+=delegate{try{ConfigureApp(path);}catch(Exception e){LogFailure(e);MessageBox.Show(win,e.Message);}};
             actions.Children.Add(edit);
             if(!SteamGame(path)&&(LocalExe(path)||pendingExe.Contains(path))){
                 var selectedExe=Choice(pendingExe.Contains(path)?"✓ По EXE":"По EXE",pendingExe.Contains(path),1);
@@ -1052,7 +1157,7 @@ class App {
             if(AppName(path).Equals("Telegram",StringComparison.OrdinalIgnoreCase)){
                 var proxy=Choice("SOCKS5 ↗",false,0);
                 proxy.ToolTip="Открыть настройку своего прокси в Telegram. Для прямых подключений одних доменов недостаточно.";
-                proxy.Click+=delegate{try{TelegramSetup();}catch(Exception e){MessageBox.Show(win,e.Message,"Telegram");}};
+                proxy.Click+=delegate{try{TelegramSetup();}catch(Exception e){LogFailure(e);MessageBox.Show(win,e.Message,"Telegram");}};
                 actions.Children.Add(proxy);
             }
             if(domains.Length==0){list.Children.Add(actions);continue;}
@@ -1087,7 +1192,7 @@ class App {
                 "Выбрать "+AppName(path)+" для режима «По EXE»? Для применения нажми «Сохранить правила».",
                 "Добавление приложения",MessageBoxButton.YesNo,MessageBoxImage.Question)==MessageBoxResult.Yes)
                 pendingExe.Add(path);
-            DrawApps();Find<ScrollViewer>("AppsScroll").ScrollToTop();}catch(Exception e){opt.shortcuts.Remove(path);MessageBox.Show(win,e.Message);}
+            DrawApps();Find<ScrollViewer>("AppsScroll").ScrollToTop();}catch(Exception e){LogFailure(e);opt.shortcuts.Remove(path);MessageBox.Show(win,e.Message);}
     }
     static void ScrollSetup(){
         var view=Find<ScrollViewer>("Viewport");
@@ -1140,9 +1245,10 @@ class App {
     static async Task WatchVpn(){
         if(opt.removed)return;
         if(Hold()){
-            if(Running()!=null){paused=true;Stop();Info("VPN подключён. Zapret на паузе.");}
+            if(IsRunning()){Log("Автопауза при VPN");paused=true;Stop();Info("VPN подключён. Zapret на паузе.");}
         }else if(paused){
             paused=false;
+            Log("Возобновление после паузы");
             try{await Start(opt.profile);}
             catch{paused=Hold();if(!paused&&!win.IsVisible)ShowLauncher();throw;}
             Info("Профиль снова включён · "+opt.profile);
@@ -1214,7 +1320,7 @@ class App {
             string bat=Active();
             if(bat!=null){opt.protocols[bat]=ProtocolLabel(results.Count(r=>r.Contains("HTTPS ✓")),received);Save();}
             summary.Text="Проверка завершена · "+DateTime.Now.ToString("HH:mm")+"   ·   Для проверки голоса зайди в канал Discord.";
-        }catch(Exception e){summary.Text=e.Message;}
+        }catch(Exception e){LogFailure(e);summary.Text=e.Message;}
         finally{foreach(string id in new[]{"NetBack","NetAgain","NetCopy"})Btn(id).IsEnabled=true;}
     }
     static void DrawSaved(){
@@ -1234,7 +1340,7 @@ class App {
                     LoadRules();
                     for(int i=0;i<rules.Length;i++){rules[i].Clear();rules[i].AddRange(p.lists[i]);}
                     SaveRules();profile.SelectedItem=p.bat;
-                    if(Running()!=null)await Start(opt.profile);
+                    if(IsRunning())await Start(opt.profile);
                     Info("Загружен профиль «"+p.name+"».");
                 });
             };
@@ -1255,7 +1361,7 @@ class App {
                 if(old!=null)opt.saved.Remove(old);
                 opt.saved.Add(new Preset{name=name,bat=opt.profile,lists=rules.Select(x=>x.ToArray()).ToArray()});
                 Save();DrawSaved();input.Clear();
-            }catch(Exception e){MessageBox.Show(win,e.Message);}
+            }catch(Exception e){LogFailure(e);MessageBox.Show(win,e.Message);}
         };
     }
     static void Editor(){
@@ -1267,7 +1373,7 @@ class App {
                 if(hosts.Length==0){MessageBox.Show(win,"Нет выбранных доменов.");return;}
                 Clipboard.SetText(String.Join(Environment.NewLine,hosts));
                 MessageBox.Show(win,"Домены скопированы. В Chrome или Edge открой расширение RazZapret из browser-cache.zip, вставь список и подтверди очистку.");
-            }catch(Exception e){MessageBox.Show(win,e.Message);}
+            }catch(Exception e){LogFailure(e);MessageBox.Show(win,e.Message);}
         };
         Btn("ToggleRules").Click+=delegate{
             var view=Find<ScrollViewer>("RulesScroll");
@@ -1276,7 +1382,7 @@ class App {
             view.ScrollToTop();
             Btn("ToggleRules").Content=expand?"Свернуть список":"Полный список";
         };
-        Btn("AddApp").Click+=delegate{try{AddShortcut();}catch(Exception e){MessageBox.Show(win,e.Message);}};
+        Btn("AddApp").Click+=delegate{try{AddShortcut();}catch(Exception e){LogFailure(e);MessageBox.Show(win,e.Message);}};
         var address=Find<TextBox>("Address");
         address.TextChanged+=delegate{Find<TextBlock>("Hint").Visibility=address.Text.Length==0?Visibility.Visible:Visibility.Collapsed;};
         address.KeyDown+=(s,e)=>{if(e.Key==System.Windows.Input.Key.Enter){AddSite(0);e.Handled=true;}};
@@ -1285,7 +1391,7 @@ class App {
         Btn("Sites").Click+=delegate{
             pendingExe=opt.selectedExe.ToList();
             Find<CheckBox>("StrictExe").IsChecked=opt.strictExe;
-            try{if(opt.removed)DrawApps();else LoadRules();Page("Rules");}catch(Exception e){Info(e.Message);}
+            try{if(opt.removed)DrawApps();else LoadRules();Page("Rules");}catch(Exception e){LogFailure(e);Info(e.Message);}
         };
         Btn("Back").Click+=delegate{Page("Home");};
         Btn("Apply").Click+=delegate{
@@ -1296,7 +1402,7 @@ class App {
             Run(async delegate{
                 Page("Home");
                 SaveSelection();
-                if(Running()!=null)await Start(opt.profile);
+                if(IsRunning())await Start(opt.profile);
                 Info("Правила сохранены.");
             });
         };
@@ -1305,12 +1411,12 @@ class App {
             var list=Find<StackPanel>("Choices");
             list.Children.Clear();
             string active=Active();
-            Find<TextBlock>("PickerTitle").Text=active!=null?"Работает · "+active:Running()!=null?"Текущий BAT неизвестен":"Zapret остановлен";
+            Find<TextBlock>("PickerTitle").Text=active!=null?"Работает · "+active:IsRunning()?"Текущий BAT неизвестен":"Zapret остановлен";
             foreach(string name in profile.Items){
                 var b=new Button{Content=name+(name==active?"   ✓ Работает":name==opt.profile?"   · Выбран":"")};
                 if(name==active)b.Foreground=Paint("#52E4A1");
                 b.Click+=delegate{Page("Home");Run(async delegate{
-                    bool running=Running()!=null;
+                    bool running=IsRunning();
                     if(running&&name!=Active())await Start(name);
                     profile.SelectedItem=name;
                     Info((running?"Активен ":"Выбран ")+name);
@@ -1591,7 +1697,7 @@ try {
     static async Task CleanFolder(string dir){
         var approved=new[]{"zapret"}.Concat(driverServices).Where(n=>Owns(n,dir)).ToArray();
         string extra=approved.Length==0?"":"\nСлужбы этой копии для остановки и удаления: "+String.Join(", ",approved)+".";
-        bool resume=approved.Any(n=>n!="zapret") && Running()!=null;
+        bool resume=approved.Any(n=>n!="zapret") && IsRunning();
         if(resume)extra+="\nДля выгрузки драйвера текущий профиль будет временно остановлен.";
         if(!await Ask("Найдена другая копия Zapret",dir+extra+"\n\nОстановить её и переместить всю папку с настройками в корзину?","В корзину"))return;
         if(resume)Stop();
@@ -1599,7 +1705,7 @@ try {
             Find<TextBlock>("TitleText").Text="Отключаем старую версию";
             string error=null;
             try{await RemoveOld(dir,approved);break;}
-            catch(Exception e){error=e.Message;}
+            catch(Exception e){LogFailure(e);error=e.Message;}
             if(!await Ask("Папка осталась на месте",error+"\n\n"+dir,"Повторить"))break;
         }
         if(resume)await Start(opt.profile);
@@ -1727,7 +1833,7 @@ try {
         if(create){
             string result;
             try{result=DesktopShortcut();}
-            catch(Exception e){result=e.Message;}
+            catch(Exception e){LogFailure(e);result=e.Message;}
             await Prompt(null,"Ярлык RazZapret",result);
             await Task.Delay(2300);
         }
@@ -1744,7 +1850,7 @@ try {
         Btn("Stay").Visibility=Visibility.Collapsed;
     }
     static void CloseTick(object sender,EventArgs args){
-        if(keepOpen||busy||offline||checkingNetwork||!opt.close||Running()==null){
+        if(keepOpen||busy||offline||checkingNetwork||!opt.close||!IsRunning()){
             Stay();
             Status();
             return;
@@ -1829,7 +1935,7 @@ try {
                 box.IsChecked=Registered();opt.loginConfigured=box.IsChecked==true;Save();
             }
             if(box.IsChecked==true)SyncInstalled();
-        }catch(Exception e){box.IsChecked=null;loginWarning=e.Message;}
+        }catch(Exception e){LogFailure(e);box.IsChecked=null;loginWarning=e.Message;}
         box.Click+=delegate{
             bool enable=box.IsChecked==true;
             try{
@@ -1838,7 +1944,7 @@ try {
                 box.IsChecked=Registered();
                 if(box.IsChecked!=enable)throw new IOException("Планировщик не подтвердил изменение.");
                 Info(enable?"Zapret включится через 5 секунд после входа в Windows.":"Запуск с Windows выключен.");
-            }catch(Exception e){
+            }catch(Exception e){LogFailure(e);
                 try{box.IsChecked=Registered();}catch{box.IsChecked=null;}
                 Info("Планировщик Windows — "+e.Message);
             }
@@ -1853,7 +1959,7 @@ try {
         win.Closed+=delegate{closeTimer.Stop();};
         Btn("Shortcut").Click+=delegate{
             try{Info(DesktopShortcut());}
-            catch(Exception e){Info(e.Message);}
+            catch(Exception e){LogFailure(e);Info(e.Message);}
         };
     }
     static void Result(bool? ok,string title){
@@ -1864,7 +1970,7 @@ try {
     }
     static async Task Setup(bool first){
         Exception failure=null;
-        try{await SetupCore(first);}catch(Exception ex){failure=ex;}
+        try{await SetupCore(first);}catch(Exception ex){LogFailure(ex);failure=ex;}
         if(failure!=null){
             Result(false,failure.Message);
             await Task.Delay(2200);
@@ -1931,7 +2037,7 @@ try {
         if(busy)return;
         busy=true;Find<FrameworkElement>("Home").IsEnabled=false;
         try{await action();}
-        catch(Exception ex){Info(ex.Message);}
+        catch(Exception ex){LogFailure(ex);Info(ex.Message);}
         finally{busy=false;Find<FrameworkElement>("Home").IsEnabled=true;Status();}
     }
     static void ResetPending(){
@@ -1976,7 +2082,7 @@ try {
     static void CloseLauncher(object sender,System.ComponentModel.CancelEventArgs e){
         if(exitRequested||answer!=null)return;
         if(opt.removed||!opt.ready){e.Cancel=busy;return;}
-        if(!opt.vpn&&!filtering&&Running()==null){e.Cancel=busy;return;}
+        if(!opt.vpn&&!filtering&&!IsRunning()){e.Cancel=busy;return;}
         e.Cancel=true;
         if(tray==null){
             tray=new System.Windows.Forms.NotifyIcon{
@@ -1995,6 +2101,7 @@ try {
                 win.Close();
             });
         }
+        Log("Окно скрыто в трей");
         tray.Visible=true;
         win.Hide();
     }
@@ -2005,6 +2112,7 @@ try {
         },null,-1,false);
         win.Closing+=CloseLauncher;
         win.Closed+=delegate{
+            Log("Закрытие RazZapret");
             wait.Unregister(null);
             signal.Dispose();
             if(tray==null)return;
@@ -2036,6 +2144,8 @@ try {
                 using(var license=Resource("license"))
                 using(var destination=File.Create(Path.Combine(root,"Flowseal-LICENSE.txt"))) license.CopyTo(destination);
                 if(File.Exists(file))opt=json.Deserialize<Options>(File.ReadAllText(file));
+                SetupLog();
+                win.Dispatcher.UnhandledException+=delegate(object sender,System.Windows.Threading.DispatcherUnhandledExceptionEventArgs ev){LogFailure(ev.Exception,"UI");};
                 if(!opt.removed&&!Directory.Exists(data))Directory.Move(Extract(Resource("zap")),data);
                 profile=Find<ComboBox>("Profile");
                 profile.SelectionChanged+=delegate{if(profile.SelectedItem!=null){opt.profile=(string)profile.SelectedItem;Btn("Choose").Content=opt.profile+"   ▾";Save();}};
@@ -2052,7 +2162,7 @@ try {
 
                 SetupTray();
                 Find<Button>("CloseBtn").Click+=delegate{win.Close();};
-                Find<Button>("StartBtn").Click+=delegate{Run(async delegate{if(opt.removed){Restore();return;}if(paused){paused=false;Status();Info("Возврат отменён.");return;}if(Running()!=null){Stop();Info("Zapret остановлен");return;}Info("Запускаем "+opt.profile+"…");await Start(opt.profile);Info("Активен "+opt.profile);});};
+                Find<Button>("StartBtn").Click+=delegate{Run(async delegate{if(opt.removed){Restore();return;}if(paused){paused=false;Status();Info("Возврат отменён.");return;}if(IsRunning()){Stop();Info("Zapret остановлен");return;}Info("Запускаем "+opt.profile+"…");await Start(opt.profile);Info("Активен "+opt.profile);});};
                 Find<Button>("TestBtn").Click+=delegate{Run(Compare);};
                 Find<Button>("UpdateBtn").Click+=delegate{Run(()=>Check(false));};
                 Editor();Library();
@@ -2060,7 +2170,7 @@ try {
                 Btn("NetAgain").Click+=delegate{Run(Diagnostics);};
                 Btn("NetCopy").Click+=delegate{
                     try{Clipboard.SetText(String.Join(Environment.NewLine,reportLines));Find<TextBlock>("NetSummary").Text="Отчёт скопирован";}
-                    catch(Exception e){Find<TextBlock>("NetSummary").Text=e.Message;}
+                    catch(Exception e){LogFailure(e);Find<TextBlock>("NetSummary").Text=e.Message;}
                 };
                 Btn("Diagnostics").Click+=delegate{Run(Diagnostics);};
                 Toggle("Vpn",opt.vpn,x=>{opt.vpn=x;Find<CheckBox>("AutoClose").IsEnabled=!x;Run(WatchVpn);});
@@ -2089,7 +2199,7 @@ try {
                     if(opt.removed){Page("Home");await Check(false);return;}
                     if(!opt.ready){
                         string error=null;
-                        try{await Setup(true);}catch(Exception e){error=e.Message;}
+                        try{await Setup(true);}catch(Exception e){LogFailure(e);error=e.Message;}
                         if(error!=null){
                             await Check(true,false);
                             Info(error);
@@ -2107,7 +2217,7 @@ try {
                     if(loginWarning!=null){Stay();Info(Find<TextBlock>("Info").Text+"\nПланировщик Windows — "+loginWarning);}
                 });};
                 new Application().Run(win);
-            }catch(Exception ex){
+            }catch(Exception ex){LogFailure(ex);
                 if(args.Contains("--check"))throw;
                 MessageBox.Show(ex.Message,"RazZapret");
             }
