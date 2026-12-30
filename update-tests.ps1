@@ -49,10 +49,10 @@ $t.GetMethod('SetupLog',$flags).Invoke($null,@())
 $log=$t.GetMethod('Log',$flags)
 $log.Invoke($null,@('disabled'))
 if(Test-Path $logs){throw 'log created without consent'}
-$box=$w.FindName('LogEnabled')
-$box.IsChecked=$true
 Click-Control LogEnabled
-$path=Join-Path $logs 'RazZapret.txt'
+$path=$w.FindName('LogPath').Text
+$stopLabel=$w.FindName('LogEnabled').Content
+if($path -notmatch 'RazZapret-0\.4\.5-\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d\.\d{3}Z\.txt$'){throw 'timestamp'}
 $log.Invoke($null,@('first-run'))
 $saved=$j.Deserialize([IO.File]::ReadAllText($tempFile),$opt.GetType())
 if(!$saved.logSid -or !(Test-Path $path)){throw 'no persistence'}
@@ -64,16 +64,23 @@ $t.GetMethod('SetupLog',$flags).Invoke($null,@())
 $log.Invoke($null,@('second-run'))
 $t.GetMethod('LogFailure',$flags).Invoke($null,@([Exception]::new('private-value'),'test'))
 $body=[IO.File]::ReadAllText($path)
+if($stopLabel -ne $w.FindName('LogEnabled').Content -or !$body.Contains('RESUME') -or !$body.Contains('START')){throw 'resume'}
 if(!$body.Contains('first-run') -or !$body.Contains('second-run') -or !$body.Contains('Exception') -or $body.Contains('private-value')){throw 'log content'}
 [IO.File]::WriteAllText($path,('x'*4194304))
 $log.Invoke($null,@('rotated'))
 if(!(Test-Path ($path+'.old'))){throw 'rotation'}
-$box=$w.FindName('LogEnabled')
-$box.IsChecked=$false
 Click-Control LogEnabled
 $before=[IO.File]::ReadAllText($path)
 $log.Invoke($null,@('disabled'))
 if($saved.logSid -or $before -ne [IO.File]::ReadAllText($path)){throw 'stop'}
+if(!$before.Contains('STOP') -or $stopLabel -eq $w.FindName('LogEnabled').Content){throw 'button'}
+Click-Control LogEnabled
+$next=$w.FindName('LogPath').Text
+if($next -eq $path -or !(Test-Path $next)){throw 'new file'}
+Click-Control LogEnabled
+$t.GetMethod('DeleteLog',$flags).Invoke($null,@())
+if((Test-Path $next) -or [IO.File]::ReadAllText($path) -ne $before){throw 'unexpected deletion'}
+$saved.logName=[IO.Path]::GetFileName($path)
 $t.GetMethod('DeleteLog',$flags).Invoke($null,@())
 if((Test-Path $path) -or (Test-Path ($path+'.old'))){throw 'delete'}
 [IO.Directory]::Delete($logs)

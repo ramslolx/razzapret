@@ -14,6 +14,15 @@ class PortableTests(unittest.TestCase):
         p.Launcher.login_start(app)
         app.switch.assert_called_once_with(True)
 
+    def test_sessions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            path = p.session_path(folder)
+            p.Journal(path, True).write("START")
+            self.assertEqual(p.session_path(folder, path.name), path)
+            self.assertNotEqual(p.session_path(folder), path)
+            self.assertEqual(p.session_path(folder, "../other.txt").parent, folder)
+
     def test_journal(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp)/"logs"/"RazZapret.txt"

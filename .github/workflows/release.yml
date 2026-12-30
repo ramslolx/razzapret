@@ -1,4 +1,4 @@
-name: Release 0.4.4
+name: Release 0.4.5
 on:
   push:
     branches: [main]
@@ -43,10 +43,10 @@ jobs:
         with:
           path: packages
           merge-multiple: true
-      - name: Publish RazZapret 0.4.4
+      - name: Publish RazZapret 0.4.5
         run: |
           zip -j packages/browser-cache.zip browser-cache/*
-          gh release create v0.4.4 packages/browser-cache.zip packages/RazZapret.exe packages/RazZapret-Linux-x64.tar.gz --target "$GITHUB_SHA" --title "RazZapret 0.4.4" --notes-file RELEASE.md --latest
+          gh release create v0.4.5 packages/browser-cache.zip packages/RazZapret.exe packages/RazZapret-Linux-x64.tar.gz --target "$GITHUB_SHA" --title "RazZapret 0.4.5" --notes-file RELEASE.md --latest
         env:
           GH_TOKEN: ${{ github.token }}
 
@@ -59,7 +59,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: macOS-arm64
-      - run: gh release upload v0.4.4 RazZapret-macOS-arm64.zip
+      - run: gh release upload v0.4.5 RazZapret-macOS-arm64.zip
         env:
           GH_REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}

@@ -1,4 +1,5 @@
 """RazZapret desktop client. Native services are installed and configured separately."""
+from datetime import datetime, timezone, timedelta
 import math
 import os
 import shutil
@@ -208,7 +209,7 @@ def diagnose():
             continue
         try:
             start = time.monotonic()
-            req = urllib.request.Request("https://" + host, headers={"User-Agent": "RazZapret/0.4.4"})
+            req = urllib.request.Request("https://" + host, headers={"User-Agent": "RazZapret/0.4.5"})
             with urllib.request.urlopen(req, timeout=4):
                 lines.append(f"{host} · HTTPS ✓ {int(1000*(time.monotonic()-start))} мс")
         except OSError as err:
@@ -243,6 +244,21 @@ def login(enable):
                                           ProgramArguments=args + ["--login"])))
 
 
+def stamp(now):
+    return now.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def session_path(folder, saved=None):
+    if isinstance(saved, str) and re.fullmatch(r"RazZapret-[0-9.]+-\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d\.\d{3}Z\.txt", saved):
+        return folder / saved
+    now = datetime.now(timezone.utc)
+    while True:
+        path = folder / ("RazZapret-0.4.5-" + stamp(now).replace(":", "-") + ".txt")
+        if not path.exists() and not path.with_suffix(".txt.old").exists():
+            return path
+        now += timedelta(milliseconds=1)
+
+
 class Journal:
     def __init__(self, path, enabled=False):
         self.path = path
@@ -260,7 +276,7 @@ class Journal:
             if err is not None:
                 event += " / " + type(err).__name__ + " errno=" + str(getattr(err, "errno", None))
             with self.path.open("a", encoding="utf-8") as out:
-                out.write(time.strftime("%Y-%m-%dT%H:%M:%S%z  ") + event + "\n")
+                out.write(stamp(datetime.now(timezone.utc)) + " " + event + "\n")
         except OSError as exc:
             self.enabled = False
             self.error = "Запись прервана: " + type(exc).__name__ + ". Проверь место на диске."
@@ -284,7 +300,7 @@ class Launcher:
         self.testing = "--test-ui" in sys.argv
         self.service = None if self.testing else unit()
         self.running = active(self.service)
-        window.title("RazZapret 0.4.4")
+        window.title("RazZapret 0.4.5")
         window.geometry("630x735")
         window.minsize(465, 360)
         window.protocol("WM_DELETE_WINDOW", self.close)
@@ -292,14 +308,24 @@ class Launcher:
             self.data = json.loads(CONFIG.read_text(encoding="utf-8")) if not self.testing else {}
         except (OSError, ValueError):
             self.data = {}
-        self.journal = Journal(CONFIG.parent / "logs" / "RazZapret.txt", self.data.get("logging") is True)
-        self.journal.write("Запуск RazZapret 0.4.4")
+        enabled = self.data.get("logging") is True
+        folder = CONFIG.parent / "logs"
+        path = session_path(folder, self.data.get("log_name")) if enabled or self.data.get("log_name") else folder / "RazZapret.txt"
+        self.journal = Journal(path, enabled)
+        if enabled:
+            self.data["log_name"] = path.name
+            try:
+                self.write_settings()
+                self.journal.write(("RESUME" if path.exists() else "START") + f" RazZapret 0.4.5 {sys.platform} cores={os.cpu_count()}")
+            except OSError:
+                self.journal.enabled = False
+                self.journal.error = "Не удалось восстановить запись"
         report_exception = window.report_callback_exception
         def report_error(kind, error, trace):
             self.journal.write("Ошибка интерфейса", error)
             report_exception(kind, error, trace)
         window.report_callback_exception = report_error
-        self.logging = tk.BooleanVar(value=self.journal.enabled)
+        self.logging = tk.BooleanVar(value=enabled)
         self.profiles = self.data.setdefault("profiles", {})
         self.status = tk.StringVar(value="Zapret работает" if self.running else "Zapret отключён")
         self.port = tk.StringVar(value=str(self.data.get("port", 1080)))
@@ -338,7 +364,7 @@ class Launcher:
                 b.bind(event, lambda _, action=callback: self.action(b.cget("text"), action) if not self.busy else None)
             return b
 
-        label("RazZapret    0.4.4", 20)
+        label("RazZapret    0.4.5", 20)
         self.planet = tk.Canvas(main, bg=BG, height=92, highlightthickness=0)
         self.planet.pack(fill="x")
         self.phase, self.speed, self.blend = 0., 0., 0.
@@ -365,7 +391,9 @@ class Launcher:
             self.login = tk.BooleanVar(value=AGENT.exists())
             option("При входе в macOS", self.login, self.set_login, "Открывать лаунчер и запускать выбранный режим при входе в систему.")
         prefs = row()
-        option("Сбор данных и ошибок", self.logging, self.toggle_log, "Только действия в RazZapret и ошибки. После запуска запись продолжится на этом компьютере.")
+        tk.Label(prefs, text="Сбор данных и ошибок", bg=BG, fg=TEXT).pack(side="left")
+        self.log_button = ttk.Button(prefs, command=self.toggle_log)
+        self.log_button.pack(side="right")
         self.log_panel = row()
         self.log_label = tk.Label(self.log_panel, bg=BG, fg=MUTED, wraplength=410, justify="left")
         self.log_label.pack(fill="x")
@@ -472,11 +500,12 @@ class Launcher:
 
     def show_log(self):
         log = self.journal
+        self.log_button.configure(text="Остановить запись" if self.logging.get() else "Начать запись")
         if self.testing or not (self.logging.get() or log.error or log.path.exists() or log.old.exists()):
             self.log_panel.pack_forget()
             return
         self.log_panel.pack(before=self.group, fill="x", pady=4)
-        self.log_label.configure(text=log.error or ("Запись на этом компьютере" if log.enabled else "Запись остановлена"))
+        self.log_label.configure(text=log.error or ("● Идёт запись" if log.enabled else "Запись остановлена"))
         self.log_path.configure(text=str(log.path))
         self.log_delete.configure(state="disabled" if self.logging.get() else "normal")
 
@@ -497,22 +526,30 @@ class Launcher:
             self.show_log()
 
     def toggle_log(self):
-        enabled = self.logging.get()
+        enabled = not self.logging.get()
+        old_name = self.data.get("log_name")
+        if enabled:
+            path = session_path(CONFIG.parent / "logs")
+            self.data["log_name"] = path.name
         previous = self.data.get("logging", False)
         self.data["logging"] = enabled
         try:
             self.write_settings()
         except OSError as exc:
+            self.data["log_name"] = old_name
             self.data["logging"] = previous
             self.logging.set(previous)
             self.journal.write("Ошибка сохранения настройки", exc)
             messagebox.showerror("RazZapret", "Настройка журнала не сохранена")
             return
-        self.journal.error = ""
-        if not enabled:
-            self.journal.write("Запись остановлена")
-        self.journal.enabled = enabled
-        self.journal.write("Начало записи RazZapret 0.4.4")
+        self.logging.set(enabled)
+        if enabled:
+            self.journal = Journal(path, True)
+            self.journal.write(f"START RazZapret 0.4.5 {sys.platform} cores={os.cpu_count()}")
+        else:
+            self.journal.write("STOP")
+            self.journal.enabled = False
+            self.journal.error = ""
         self.show_log()
 
     def save_flags(self):
@@ -758,7 +795,7 @@ class Launcher:
         if self.owned and self.running:
             self.switch(False,closing=True)
         else:
-            self.journal.write("Закрытие RazZapret")
+            self.journal.write("EXIT RazZapret")
             self.window.destroy()
 
 

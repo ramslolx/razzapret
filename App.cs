@@ -14,7 +14,7 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Web.Script.Serialization;
 using System.Collections.Generic;
-[assembly: AssemblyVersion("0.4.4.0")]
+[assembly: AssemblyVersion("0.4.5.0")]
 class App {
     static string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"RazZapret");
     static string data = Path.Combine(root,"engine");
@@ -28,7 +28,7 @@ class App {
         public List<Preset> saved=new List<Preset>();
         public Dictionary<string,string[]> appDomains=new Dictionary<string,string[]>();
         public Dictionary<string,string> protocols=new Dictionary<string,string>();
-        public string logSid;
+        public string logSid,logName;
         public bool strictExe=false;
         public bool vpn=false,loginConfigured=false;
         public string activeBat;
@@ -51,7 +51,24 @@ class App {
     static T Find<T>(string name) where T:class { return win.FindName(name) as T; }
     static void Info(string s){Find<TextBlock>("Info").Foreground=Paint(updateAvailable&&s.Contains("доступно обновление")?"#39E997":"#B8B8BF");Find<TextBlock>("Detail").Text=s; Find<TextBlock>("Info").Text=s; }
     static string logDir=Path.Combine(root,"Logs");
-    static string logFile {get{return Path.Combine(logDir,"RazZapret.txt");}}
+    static string logFile {get{return Path.Combine(logDir,ValidLog(opt.logName)?opt.logName:"RazZapret.txt");}}
+    static bool ValidLog(string name){
+        return name!=null&&System.Text.RegularExpressions.Regex.IsMatch(name,@"\ARazZapret-[0-9.]+-[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}-[0-9]{2}-[0-9]{2}\.[0-9]{3}Z\.txt\z");
+    }
+    static string Stamp(DateTime now){return now.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'",System.Globalization.CultureInfo.InvariantCulture);}
+    static string NewLogName(){
+        var now=DateTime.UtcNow;
+        while(true){
+            string stamp=Stamp(now);
+            string name="RazZapret-"+LauncherTag+"-"+stamp.Substring(0,11)+stamp.Substring(11).Replace(':','-')+".txt";
+            string path=Path.Combine(logDir,name);
+            if(!File.Exists(path)&&!File.Exists(path+".old"))return name;
+            now=now.AddMilliseconds(1);
+        }
+    }
+    static string SessionInfo(){
+        return " RazZapret "+LauncherTag+" Windows "+Environment.OSVersion.Version+" cores="+Environment.ProcessorCount+" vpnPause="+opt.vpn+" autoUpdate="+opt.update;
+    }
     static string LogUser(){using(var id=System.Security.Principal.WindowsIdentity.GetCurrent())return id.User.Value;}
     static bool recording;
     static string logError="";
@@ -64,10 +81,10 @@ class App {
                 File.Delete(logFile+".old");
                 File.Move(logFile,logFile+".old");
             }
-            File.AppendAllText(logFile,DateTimeOffset.Now.ToString("o")+"  "+value+Environment.NewLine);
+            File.AppendAllText(logFile,Stamp(DateTime.UtcNow)+" "+value+Environment.NewLine);
         }catch(Exception err){
             recording=false;
-            logError="Запись прервана: "+err.GetType().Name+". Отключи сбор и проверь место на диске.";
+            logError="Запись прервана: "+err.GetType().Name+". Нажми «Остановить запись» и проверь место на диске.";
             if(win!=null)win.Dispatcher.BeginInvoke(new Action(LogView));
         }
     }
@@ -79,9 +96,11 @@ class App {
     }
     static void LogView(){
         bool exists=File.Exists(logFile)||File.Exists(logFile+".old");
-        bool enabled=Find<CheckBox>("LogEnabled").IsChecked==true;
+        bool enabled=opt.logSid==LogUser();
+        Btn("LogEnabled").Content=enabled?"Остановить запись":"Начать запись";
+        Btn("LogEnabled").Foreground=Paint(enabled?"#FF7582":"#39E997");
         Find<StackPanel>("LogPanel").Visibility=enabled||exists||logError!=""?Visibility.Visible:Visibility.Collapsed;
-        Find<TextBlock>("LogState").Text=logError!=""?logError:recording?"Запись на этом ПК. Продолжится при следующем запуске.":"Запись остановлена. Файл остаётся на этом ПК.";
+        Find<TextBlock>("LogState").Text=logError!=""?logError:recording?"● Идёт запись":"Запись остановлена";
         Find<TextBlock>("LogPath").Text=logFile;
         Btn("LogDelete").IsEnabled=exists&&!enabled;
         Btn("LogCopy").IsEnabled=exists;
@@ -94,33 +113,42 @@ class App {
         LogView();
     }
     static void SetupLog(){
-        var box=Find<CheckBox>("LogEnabled");
-        box.IsChecked=recording=opt.logSid==LogUser();
-        Log("Запуск RazZapret "+LauncherTag);
+        recording=opt.logSid==LogUser();
+        logError="";
+        if(recording&&!ValidLog(opt.logName)){
+            opt.logName=NewLogName();
+            try{Save();}catch(Exception err){
+                recording=false;
+                logError="Не удалось продолжить запись: "+err.GetType().Name;
+            }
+        }
+        if(recording)Log((File.Exists(logFile)?"RESUME":"START")+SessionInfo());
         LogView();
-        box.Click+=delegate{
-            string previous=opt.logSid;
-            bool next=box.IsChecked==true;
+        Btn("LogEnabled").Click+=delegate{
+            string previous=opt.logSid,previousName=opt.logName;
+            bool next=previous!=LogUser();
             opt.logSid=next?LogUser():null;
+            if(next)opt.logName=NewLogName();
             try{Save();}
             catch(Exception err){
                 opt.logSid=previous;
-                box.IsChecked=previous==LogUser();
+                opt.logName=previousName;
                 LogFailure(err);
                 MessageBox.Show(win,"Настройка журнала не сохранена. Проверь доступ к папке и место на диске.");
+                LogView();
                 return;
             }
             logError="";
-            if(!next)Log("Запись остановлена");
+            if(!next)Log("STOP");
             recording=next;
-            if(next)Log("Начало записи RazZapret "+LauncherTag);
+            if(next)Log("START"+SessionInfo());
             LogView();
         };
         Find<TextBlock>("LogPath").MouseLeftButtonUp+=delegate{
             try{OpenFromDesktop(logDir,root);}catch(Exception err){LogFailure(err);MessageBox.Show(win,err.Message);}
         };
         Btn("LogCopy").Click+=delegate{
-            try{Clipboard.SetText(logFile);}catch(Exception err){LogFailure(err);MessageBox.Show(win,err.Message);}
+            try{Clipboard.SetText(logFile);Find<TextBlock>("LogState").Text=recording?"● Идёт запись · Путь скопирован":"Запись остановлена · Путь скопирован";}catch(Exception err){LogFailure(err);MessageBox.Show(win,err.Message);}
         };
         Btn("LogDelete").Click+=delegate{
             if(MessageBox.Show(win,"Удалить журнал и его предыдущую часть?","RazZapret",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;
@@ -368,7 +396,7 @@ class App {
         int limit=youtube?512:1048576;
         int timeout=youtube?3000:8000;
         var request=(HttpWebRequest)WebRequest.Create(url);
-        request.UserAgent="RazZapret/0.4.4";
+        request.UserAgent="RazZapret/0.4.5";
         request.AllowAutoRedirect=false;
         request.CachePolicy=new System.Net.Cache.RequestCachePolicy(System.Net.Cache.RequestCacheLevel.NoCacheNoStore);
         request.KeepAlive=false;
@@ -456,7 +484,7 @@ class App {
     static async Task<int> Probe(string url){
         try{
             var req=(HttpWebRequest)WebRequest.Create(url);
-            req.UserAgent="RazZapret/0.4.4";
+            req.UserAgent="RazZapret/0.4.5";
             req.KeepAlive=false;
             req.AllowAutoRedirect=false;
             var task=req.GetResponseAsync();
@@ -576,7 +604,7 @@ class App {
         if(active)await Start(opt.profile);
         throw new IOException("Обновление отменено. "+failure.Message);
     }
-    const string LauncherTag="0.4.4";
+    const string LauncherTag="0.4.5";
     // Compare the numeric version first, then alpha < beta < rc < stable.
     static Version Rank(string tag){
         var m=System.Text.RegularExpressions.Regex.Match(tag??"",
@@ -604,7 +632,7 @@ class App {
     static async Task<bool> Update(bool install,bool launcher){
         string repo=launcher?"ramslolx/razzapret":"Flowseal/zapret-discord-youtube";
         using(var web=new Client()){
-            web.Headers["User-Agent"]="RazZapret/0.4.4";
+            web.Headers["User-Agent"]="RazZapret/0.4.5";
             bool beta=launcher?opt.betaLauncher:opt.betaZapret;
             string url="https://api.github.com/repos/"+repo+(beta?"/releases?per_page=30":"/releases/latest");
             string raw=null;
@@ -616,7 +644,7 @@ class App {
             if(raw==null){
                 Info("Ждём сеть и повторяем запрос к GitHub…");
                 await Task.Delay(2500);
-                web.Headers["User-Agent"]="RazZapret/0.4.4";
+                web.Headers["User-Agent"]="RazZapret/0.4.5";
                 raw=await Task.Run(()=>web.DownloadString(url));
             }
             var releases=beta?json.Deserialize<Release[]>(raw):new[]{json.Deserialize<Release>(raw)};
@@ -2074,6 +2102,7 @@ try {
     static bool exitRequested;
     static System.Windows.Forms.NotifyIcon tray;
     static void ShowLauncher(){
+        Log("phase active");
         win.Show();
         if(win.WindowState==WindowState.Minimized)win.WindowState=WindowState.Normal;
         win.Activate();
@@ -2101,7 +2130,7 @@ try {
                 win.Close();
             });
         }
-        Log("Окно скрыто в трей");
+        Log("phase tray");
         tray.Visible=true;
         win.Hide();
     }
@@ -2112,7 +2141,7 @@ try {
         },null,-1,false);
         win.Closing+=CloseLauncher;
         win.Closed+=delegate{
-            Log("Закрытие RazZapret");
+            Log("EXIT RazZapret");
             wait.Unregister(null);
             signal.Dispose();
             if(tray==null)return;
