@@ -52,7 +52,7 @@ if(Test-Path $logs){throw 'log created without consent'}
 Click-Control LogEnabled
 $path=$w.FindName('LogPath').Text
 $stopLabel=$w.FindName('LogEnabled').Content
-if($path -notmatch 'RazZapret-0\.4\.5-\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d\.\d{3}Z\.txt$'){throw 'timestamp'}
+if($path -notmatch 'RazZapret-0\.4\.6-\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d\.\d{3}Z\.txt$'){throw 'timestamp'}
 $log.Invoke($null,@('first-run'))
 $saved=$j.Deserialize([IO.File]::ReadAllText($tempFile),$opt.GetType())
 if(!$saved.logSid -or !(Test-Path $path)){throw 'no persistence'}
@@ -89,18 +89,42 @@ Remove-Item -LiteralPath $tempFile
 'UI and settings passed'
 $apply=$t.GetMethod('ApplyConnection',$flags)
 $interval=$t.GetMethod('PollSeconds',$flags)
-function Check-ConnectionState([bool]$youtube,[bool]$online,[bool]$first,[bool]$offline,[int]$seconds){
+function Check-ConnectionState([bool]$youtube,[bool]$online,[bool]$first,[bool]$offline,[int]$seconds,[bool]$checking=$false){
     $apply.Invoke($null,@($youtube,$online,$first))
     if($t.GetField('offline',$flags).GetValue($null) -ne $offline){throw 'Wrong offline status'}
-    if($t.GetField('checkingNetwork',$flags).GetValue($null) -ne ($first -and !$online)){throw 'Startup grace period'}
-    if($t.GetField('youtubeUnavailable',$flags).GetValue($null) -ne ($online -and !$youtube)){throw 'YouTube-only outage'}
+    if($t.GetField('checkingNetwork',$flags).GetValue($null) -ne $checking){throw 'Startup grace period'}
+    if(($online -or $offline) -and $t.GetField('youtubeUnavailable',$flags).GetValue($null) -ne ($online -and !$youtube)){throw 'YouTube-only outage'}
     if($interval.Invoke($null,@($online)) -ne $seconds){throw 'Wrong retry interval'}
 }
-Check-ConnectionState $false $false $true  $false 5
+Check-ConnectionState $false $false $true  $false 5 $true
+Check-ConnectionState $false $false $false $false 5 $true
 Check-ConnectionState $false $false $false $true  5
 Check-ConnectionState $true  $true  $false $false 60
+Check-ConnectionState $false $false $false $false 5
 Check-ConnectionState $false $true  $false $false 60
-Check-ConnectionState $false $false $false $true  5
+Check-ConnectionState $false $false $false $false 5
+Check-ConnectionState $false $false $false $true 5
+Check-ConnectionState $true $true $false $false 60
+$recover=$t.GetMethod('CanRecover',$flags)
+if(!$recover.Invoke($null,@($true,$true,$false,120.0))){throw 'no recovery'}
+if($recover.Invoke($null,@($true,$true,$false,20.0)) -or $recover.Invoke($null,@($true,$false,$false,200.0)) -or $recover.Invoke($null,@($false,$true,$false,200.0)) -or $recover.Invoke($null,@($true,$true,$true,200.0))){throw 'unsafe recovery'}
+$child=Start-Process -FilePath "$env:SystemRoot\System32\cmd.exe" -ArgumentList '/d /c exit 37' -PassThru -WindowStyle Hidden
+$child.WaitForExit()
+if($t.GetMethod('ExitDetail',$flags).Invoke($null,@($child.PSObject.BaseObject)) -notmatch '0x00000025'){throw 'exit code'}
+$t.GetField('watched',$flags).SetValue($null,$child.PSObject.BaseObject)
+$t.GetField('watchedBat',$flags).SetValue($null,'general.bat')
+$t.GetField('watchedStart',$flags).SetValue($null,[long]13)
+$saved.activeSince=13
+$saved.activeBat='general.bat'
+$t.GetField('monitoringNetwork',$flags).SetValue($null,$true)
+$t.GetMethod('LostEngine',$flags).Invoke($null,@())
+if($t.GetField('recoveryBat',$flags).GetValue($null) -ne 'general.bat'){throw 'unexpected exit not detected'}
+if($t.GetField('monitoringNetwork',$flags).GetValue($null)){throw 'stale monitoring'}
+$t.GetField('recoveryBat',$flags).SetValue($null,$null)
+$err=[Net.WebException]::new('private-value',[Net.WebExceptionStatus]::NameResolutionFailure)
+$why=$t.GetMethod('NetworkError',$flags).Invoke($null,@($err))
+if($why -notmatch 'DNS' -or $why.Contains('private-value')){throw 'DNS diagnosis'}
+'Recovery rules, process exit and DNS passed'
 $t.GetMethod('EndMonitoring',$flags).Invoke($null,@())
 if($t.GetField('offline',$flags).GetValue($null)){throw 'Stale connection status'}
 'Network transitions passed'

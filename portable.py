@@ -1,6 +1,8 @@
 """RazZapret desktop client. Native services are installed and configured separately."""
 from datetime import datetime, timezone, timedelta
 import math
+import ssl
+import urllib.error
 import os
 import shutil
 import plistlib
@@ -160,27 +162,62 @@ def vpn():
     return False
 
 
-def youtube_available(port):
-    command = ["curl", "-q", "--fail", "--silent", "--max-time", "3", "--max-filesize", "262144"]
+def youtube_result(port):
+    command = ["curl", "-q", "--silent", "--max-time", "3", "--max-filesize", "262144", "--write-out", "\\n%{http_code}"]
     if port:
         time.sleep(.2)
         command.extend(["--noproxy", "", "--socks5-hostname", f"127.0.0.1:{port}"])
     try:
-        data = subprocess.check_output(command + ["https://www.youtube.com/robots.txt"], timeout=3.2)
-        return b"YouTube" in data and b"User-agent:" in data
-    except (OSError, subprocess.SubprocessError):
-        return False
+        data = subprocess.check_output(command + ["https://www.youtube.com/robots.txt"], timeout=3.5)
+        body, _, code = data.rpartition(b"\n")
+        if code != b"200":
+            return "HTTP " + (code.decode() if code.isdigit() else "?")
+        if b"YouTube" in body and b"User-agent:" in body:
+            return "OK"
+        return "HTTP 200: неожиданный robots.txt"
+    except subprocess.CalledProcessError as exc:
+        reasons = {5:"DNS прокси",6:"DNS",7:"TCP",28:"тайм-аут",35:"TLS",52:"пустой ответ",
+                   56:"сбой чтения",60:"сертификат TLS",63:"превышен размер",97:"ошибка прокси"}
+        return f"curl {exc.returncode} " + reasons.get(exc.returncode, "ошибка запроса")
+    except subprocess.TimeoutExpired:
+        return "тайм-аут"
+    except OSError as exc:
+        return "curl " + type(exc).__name__
+
+
+def internet_result(host):
+    try:
+        request = urllib.request.Request("https://" + host + "/generate_204", headers={"Cache-Control": "no-cache"})
+        with urllib.request.urlopen(request, timeout=1.5) as response:
+            if response.geturl() != request.full_url:
+                return "перенаправление"
+            return "OK" if response.status == 204 else f"HTTP {response.status}"
+    except urllib.error.HTTPError as err:
+        err.close()
+        return f"HTTP {err.code}"
+    except (OSError, ValueError) as err:
+        why = getattr(err, "reason", err)
+        if isinstance(why, socket.gaierror):
+            return "DNS"
+        if isinstance(why, ssl.SSLError):
+            return "TLS"
+        if isinstance(why, TimeoutError):
+            return "тайм-аут"
+        return type(why).__name__ + " errno=" + str(getattr(why, "errno", None))
 
 
 def connection_state(port):
-    if youtube_available(port):
-        return True, True
-    try:
-        request = urllib.request.Request("https://www.gstatic.com/generate_204", headers={"Cache-Control": "no-cache"})
-        with urllib.request.urlopen(request, timeout=1.5) as response:
-            return False, response.status == 204 and response.geturl() == request.full_url
-    except (OSError, ValueError):
-        return False, False
+    yt = youtube_result(port)
+    google = other = "пропуск"
+    if yt != "OK":
+        google = internet_result("www.gstatic.com")
+        if google != "OK":
+            other = internet_result("connectivitycheck.platform.hicloud.com")
+    return yt == "OK", "OK" in (yt, google, other), f"YouTube={yt} gstatic={google} HiCloud={other}"
+
+
+def confirmed_offline(misses, ever_online):
+    return misses >= (2 if ever_online else 3)
 
 
 def speed_report():
@@ -209,7 +246,7 @@ def diagnose():
             continue
         try:
             start = time.monotonic()
-            req = urllib.request.Request("https://" + host, headers={"User-Agent": "RazZapret/0.4.5"})
+            req = urllib.request.Request("https://" + host, headers={"User-Agent": "RazZapret/0.4.6"})
             with urllib.request.urlopen(req, timeout=4):
                 lines.append(f"{host} · HTTPS ✓ {int(1000*(time.monotonic()-start))} мс")
         except OSError as err:
@@ -253,7 +290,7 @@ def session_path(folder, saved=None):
         return folder / saved
     now = datetime.now(timezone.utc)
     while True:
-        path = folder / ("RazZapret-0.4.5-" + stamp(now).replace(":", "-") + ".txt")
+        path = folder / ("RazZapret-0.4.6-" + stamp(now).replace(":", "-") + ".txt")
         if not path.exists() and not path.with_suffix(".txt.old").exists():
             return path
         now += timedelta(milliseconds=1)
@@ -300,7 +337,7 @@ class Launcher:
         self.testing = "--test-ui" in sys.argv
         self.service = None if self.testing else unit()
         self.running = active(self.service)
-        window.title("RazZapret 0.4.5")
+        window.title("RazZapret 0.4.6")
         window.geometry("630x735")
         window.minsize(465, 360)
         window.protocol("WM_DELETE_WINDOW", self.close)
@@ -316,7 +353,7 @@ class Launcher:
             self.data["log_name"] = path.name
             try:
                 self.write_settings()
-                self.journal.write(("RESUME" if path.exists() else "START") + f" RazZapret 0.4.5 {sys.platform} cores={os.cpu_count()}")
+                self.journal.write(("RESUME" if path.exists() else "START") + f" RazZapret 0.4.6 {sys.platform} cores={os.cpu_count()}")
             except OSError:
                 self.journal.enabled = False
                 self.journal.error = "Не удалось восстановить запись"
@@ -364,7 +401,7 @@ class Launcher:
                 b.bind(event, lambda _, action=callback: self.action(b.cget("text"), action) if not self.busy else None)
             return b
 
-        label("RazZapret    0.4.5", 20)
+        label("RazZapret    0.4.6", 20)
         self.planet = tk.Canvas(main, bg=BG, height=92, highlightthickness=0)
         self.planet.pack(fill="x")
         self.phase, self.speed, self.blend = 0., 0., 0.
@@ -545,7 +582,7 @@ class Launcher:
         self.logging.set(enabled)
         if enabled:
             self.journal = Journal(path, True)
-            self.journal.write(f"START RazZapret 0.4.5 {sys.platform} cores={os.cpu_count()}")
+            self.journal.write(f"START RazZapret 0.4.6 {sys.platform} cores={os.cpu_count()}")
         else:
             self.journal.write("STOP")
             self.journal.enabled = False
@@ -651,6 +688,8 @@ class Launcher:
         self.switch(not self.running)
 
     def cancel_network_check(self):
+        self.misses = 0
+        self.ever_online = False
         self.network_generation += 1
         self.offline = False
         if self.network_timer is not None:
@@ -673,8 +712,8 @@ class Launcher:
         def run():
             try:
                 results.put(connection_state(port))
-            except Exception:
-                results.put((False, False))
+            except Exception as exc:
+                results.put((False, False, type(exc).__name__))
 
         def complete():
             if generation != self.network_generation or not self.running or self.closing:
@@ -682,11 +721,12 @@ class Launcher:
             if results.empty():
                 self.network_timer = self.window.after(100, complete)
                 return
-            youtube, online = results.get_nowait()
-            if first or getattr(self, "last_connection", None) != (youtube, online, first):
-                self.journal.write(f"Сеть: интернет={online}, YouTube={youtube}")
-            self.last_connection = (youtube, online, first)
-            self.offline = not online and not first
+            youtube, online, details = results.get_nowait()
+            self.misses = 0 if online else min(3, self.misses + 1)
+            self.ever_online = self.ever_online or online
+            self.offline = confirmed_offline(self.misses, self.ever_online)
+            duration = int(1000 * (time.monotonic() - started))
+            self.journal.write(f"Сеть: {details} интернет={online} сбоев подряд={self.misses} время={duration} мс")
             if online:
                 self.status.set("Zapret работает")
                 self.connection_hint.configure(text="" if youtube else "YouTube не ответил. Интернет доступен.")
@@ -694,7 +734,7 @@ class Launcher:
                 self.status.set("Zapret недоступен")
                 self.connection_hint.configure(text="Проверьте подключение к интернету")
             interval = 60 if online else 5
-            delay = max(100, int(1000 * (interval - (time.monotonic() - started))))
+            delay = max(1000, int(1000 * (interval - (time.monotonic() - started))))
             self.network_timer = self.window.after(delay, self.poll_connection, generation)
 
         threading.Thread(target=run, daemon=True).start()
@@ -743,6 +783,8 @@ class Launcher:
                 self.active_port=int(p["port"])
             else:
                 stop_process(self.process)
+                if self.process is not None:
+                    self.journal.write(f"Плановая остановка tpws код={self.process.returncode}")
                 self.process=None
             finish(None)
         except (OSError,ValueError,subprocess.SubprocessError) as exc:
@@ -766,15 +808,16 @@ class Launcher:
                     return
                 self.refresh()
         if self.process and self.process.poll() is not None:
+            self.journal.write(f"Неожиданная остановка tpws код={self.process.returncode}")
             self.process=None
             self.running=self.owned=False
-            self.journal.write("Неожиданная остановка tpws")
             self.status.set("tpws остановлен. Проверь порт и профиль.")
             self.refresh()
         if not self.busy and not self.testing:
             try:
                 if self.running and self.mode.get()==NATIVE and not active(self.service):
                     self.running=self.owned=False
+                    self.journal.write("Системная служба недоступна, код завершения неизвестен")
                     self.status.set("Zapret отключён")
                     self.refresh()
                 on=self.pause.get() and vpn()

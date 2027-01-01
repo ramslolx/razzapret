@@ -14,7 +14,7 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Web.Script.Serialization;
 using System.Collections.Generic;
-[assembly: AssemblyVersion("0.4.5.0")]
+[assembly: AssemblyVersion("0.4.6.0")]
 class App {
     static string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"RazZapret");
     static string data = Path.Combine(root,"engine");
@@ -141,7 +141,7 @@ class App {
             logError="";
             if(!next)Log("STOP");
             recording=next;
-            if(next)Log("START"+SessionInfo());
+            if(next){Log("START"+SessionInfo());Log("Активный BAT="+BatLabel(Active()));}
             LogView();
         };
         Find<TextBlock>("LogPath").MouseLeftButtonUp+=delegate{
@@ -175,7 +175,76 @@ class App {
             if(!File.Exists(Path.Combine(folder,name))) throw new IOException("Несовместимый архив Zapret");
         return folder;
     }
-    static bool IsRunning(){using(var process=Running())return process!=null;}
+    // Retain a handle: after the process disappears from enumeration it is too late to open it.
+    static Process watched;
+    static long watchedStart;
+    static string watchedBat, recoveryBat;
+    static DateTime lastRecovery=DateTime.MinValue;
+    static bool recovering;
+    static string BatLabel(string bat){
+        return String.IsNullOrEmpty(bat)?"не определён":Path.GetFileName(bat).Replace("\r"," ").Replace("\n"," ");
+    }
+    static string ExitDetail(Process process){
+        try{
+            int code=process.ExitCode;
+            return "код="+code+" (0x"+code.ToString("X8")+")";
+        }catch(Exception e){return "код недоступен: "+e.GetType().Name;}
+    }
+    static void AttachEngine(string bat){
+        if(watched!=null)return;
+        var p=Running();
+        if(p==null)return;
+        try{
+            var handle=p.Handle;
+            watchedStart=p.StartTime.ToUniversalTime().Ticks;
+            watchedBat=BatLabel(bat);
+            watched=p;
+            Log("Наблюдение winws2 PID="+p.Id+" BAT="+watchedBat);
+        }catch(Exception e){p.Dispose();LogFailure(e);}
+    }
+    static void ReleaseEngine(){
+        if(watched!=null)watched.Dispose();
+        watched=null;watchedBat=null;watchedStart=0;
+    }
+    static bool EngineExited(){
+        if(watched==null)return false;
+        try{return watched.HasExited;}catch(Exception e){LogFailure(e);return false;}
+    }
+    static bool CanRecover(bool crash,bool managed,bool stopping,double elapsed){
+        return crash&&managed&&!stopping&&elapsed>=120;
+    }
+    static void LostEngine(){
+        bool exited=EngineExited();
+        string reason=exited?ExitDetail(watched):"код недоступен: процесс не найден";
+        string bat=watchedBat??BatLabel(opt.activeBat);
+        bool crash=false;
+        try{crash=exited&&watched.ExitCode!=0;}catch(Exception e){LogFailure(e);}
+        Log("Внеплановая остановка winws2 BAT="+bat+" "+reason);
+        bool owned=exited&&bat==opt.activeBat&&watchedStart!=0&&watchedStart==opt.activeSince;
+        if(CanRecover(crash,owned,paused||exitRequested||opt.removed||comparing||recovering||restarting,
+            (DateTime.UtcNow-lastRecovery).TotalSeconds)) recoveryBat=bat;
+        ReleaseEngine();
+        EndMonitoring();
+        filtering=false;
+        Info("Движок остановился · "+reason);
+    }
+    static async Task RecoverEngine(){
+        string bat=recoveryBat;
+        recoveryBat=null;
+        if(bat==null||exitRequested||opt.removed||paused||IsRunning())return;
+        if(Hold()){paused=true;return;}
+        recovering=true;
+        lastRecovery=DateTime.UtcNow;
+        try{
+            Log("Повторный запуск после сбоя BAT="+BatLabel(bat));
+            await Start(bat);
+            if(IsRunning())Info("Профиль восстановлен · "+bat);
+        }finally{recovering=false;}
+    }
+    static bool IsRunning(){
+        if(watched!=null)return !EngineExited();
+        using(var process=Running())return process!=null;
+    }
     static Process Running(){
         Process match=null;
         foreach(var p in Process.GetProcessesByName("winws2")){
@@ -232,6 +301,8 @@ class App {
     static int PollSeconds(bool connected){return connected?60:5;}
     static void EndMonitoring(){
         networkGeneration++;
+        closeAfterRecovery=false;
+        misses=0;everOnline=false;
         monitoringNetwork=false;
         offline=checkingNetwork=youtubeUnavailable=false;
     }
@@ -243,6 +314,10 @@ class App {
     }
     static void Status(){
         bool active=IsRunning();
+        if(!active&&!monitoringNetwork&&!restarting&&EngineExited()){
+            Log("Движок завершился BAT="+watchedBat+" "+ExitDetail(watched));
+            ReleaseEngine();
+        }
         bool failed=active&&!comparing&&offline;
         var hint=Find<TextBlock>("ConnectionHint");
         hint.Text=failed?"Проверьте подключение к интернету":"YouTube не ответил. Интернет доступен.";
@@ -260,10 +335,7 @@ class App {
         label.Text=opt.removed?"":bat==null?"BAT неизвестен":
             (active?"":"Выбран · ")+bat+"   ·   "+(checkedBefore?"Тест BAT · "+protocol:"Протоколы не проверены");
         label.Foreground=Paint(bat!=null&&!checkedBefore?"#FFC93C":"#D0D0DC");
-        if(!active&&monitoringNetwork&&!restarting){
-            Log("Движок завершился вне команды остановки");
-            EndMonitoring();
-        }
+        if(!active&&monitoringNetwork&&!restarting)LostEngine();
         if(displayed==state)return;
         Log("Состояние: "+StatusCaption(active,comparing)+(paused?" (пауза VPN)":""));
         displayed=state;
@@ -285,16 +357,19 @@ class App {
         halo.Fill=glow;
     }
     static void Stop(){
+        recoveryBat=null;
+        if(EngineExited())Log("Движок уже завершился BAT="+watchedBat+" "+ExitDetail(watched));
         using(var p=Running()){
             if(p!=null){
                 try{p.Kill();if(!p.WaitForExit(5000))throw new IOException("Движок не завершился за 5 секунд.");}
                 catch(InvalidOperationException){if(!p.HasExited)throw;}
-                Log("Движок остановлен");
+                Log("Плановая остановка winws2 BAT="+(watchedBat??BatLabel(opt.activeBat))+" "+ExitDetail(p));
             }
         }
+        ReleaseEngine();
         EndMonitoring();
-        filtering=false;
         ownerReader=null;
+        filtering=false;
         if(!restarting)Status();
     }
     static bool restarting;
@@ -352,17 +427,20 @@ class App {
                 if(!await Task.Run(()=>proc.WaitForExit(15000))){
                     if(!proc.HasExited)proc.Kill();
                     proc.WaitForExit();
+                    Log("Тайм-аут BAT 15000 мс: "+ExitDetail(proc));
                     throw new TimeoutException("Запуск BAT занял слишком много времени. Проверь службы Zapret.");
                 }
+                Log("Командный процесс BAT: "+ExitDetail(proc));
                 if(proc.ExitCode!=0)throw new IOException("Ошибка запуска BAT, код "+proc.ExitCode+".");
             }
         }finally{File.Delete(temp);}
     }
     static async Task Start(string name){
-        Log("Запуск профиля. Сравнение BAT: "+comparing);
+
         if(Hold())throw new IOException("VPN включён. Отключи VPN или отключи паузу в настройках.");
         if(!Directory.GetFiles(data,"general*.bat").Contains(Path.Combine(data,name)) ||
            name.IndexOfAny("&|<>^%!\"".ToCharArray())>=0) throw new Exception("Проверьте выбранный BAT");
+        Log("Запуск BAT="+BatLabel(name)+" сравнение="+comparing);
         string script=BackgroundProfile(File.ReadAllText(Path.Combine(data,name)));
         if(Outside())throw new Exception("Уже работает другая копия Zapret. Открой «Старые версии и кэш».");
         HashSet<string> allowed=null;
@@ -373,30 +451,52 @@ class App {
         }
         restarting=true;
         try{Stop();}finally{restarting=false;}
-        await LaunchProfile(script,allowed);
+        var launch=LaunchProfile(script,allowed);
+        while(!launch.IsCompleted&&watched==null){
+            AttachEngine(name);
+            if(watched==null)await Task.WhenAny(launch,Task.Delay(100));
+        }
+        try{await launch;}catch{
+            if(EngineExited())Log("Сбой winws2 при запуске BAT="+watchedBat+" "+ExitDetail(watched));
+            ReleaseEngine();
+            throw;
+        }
         filtering=allowed!=null;
-        await Task.Delay(1500);
-        for(int i=0;i<6 && !IsRunning();i++)await Task.Delay(250);
-        if(!IsRunning()) throw new Exception("Не удалось запустить "+name+". Откройте диагностику в меню Zapret.");
+        for(int i=0;i<30;i++){
+            AttachEngine(name);
+            if(EngineExited()){
+                string detail=ExitDetail(watched);
+                Log("Сбой winws2 при запуске BAT="+watchedBat+" "+detail);
+                ReleaseEngine();filtering=false;
+                throw new IOException("Движок завершился при запуске: "+detail);
+            }
+            if(i>=15&&IsRunning())break;
+            await Task.Delay(100);
+        }
+        if(!IsRunning()){
+            ReleaseEngine();filtering=false;
+            Log("winws2 не обнаружен после BAT="+name+"; код завершения недоступен");
+            throw new Exception("Не удалось запустить "+name+". Откройте диагностику в меню Zapret.");
+        }
         if(filtering&&ownerReader.IsCompleted){Stop();throw new IOException("Сбой связи с фильтром EXE.");}
         using(var current=Running()){
             if(current==null)throw new IOException("Движок завершился во время запуска.");
             try{opt.activeSince=current.StartTime.ToUniversalTime().Ticks;}
             catch(InvalidOperationException){throw new IOException("Движок завершился во время запуска.");}
             opt.activeBat=name;
-            Log("Запуск успешен. Фильтр EXE: "+filtering);
+            Log("Запуск успешен BAT="+name+" PID="+current.Id+" фильтр EXE="+filtering);
         }
         if(!comparing)Save();
         refresh=false;
         if(!comparing)await BeginMonitoring();
         Status();
     }
-    static async Task<double> DownloadSample(bool youtube){
-        string url=youtube?"https://www.youtube.com/robots.txt":"https://proof.ovh.net/files/1Mb.dat";
-        int limit=youtube?512:1048576;
-        int timeout=youtube?3000:8000;
+    static async Task<double> DownloadSample(){
+        string url="https://proof.ovh.net/files/1Mb.dat";
+        int limit=1048576;
+        int timeout=8000;
         var request=(HttpWebRequest)WebRequest.Create(url);
-        request.UserAgent="RazZapret/0.4.5";
+        request.UserAgent="RazZapret/0.4.6";
         request.AllowAutoRedirect=false;
         request.CachePolicy=new System.Net.Cache.RequestCachePolicy(System.Net.Cache.RequestCacheLevel.NoCacheNoStore);
         request.KeepAlive=false;
@@ -405,22 +505,16 @@ class App {
                 using(var response=(HttpWebResponse)await request.GetResponseAsync())
                 using(var stream=response.GetResponseStream()){
                     if(response.StatusCode!=HttpStatusCode.OK)return 0d;
-                    if(!youtube&&!response.ContentType.StartsWith("application/octet-stream",StringComparison.OrdinalIgnoreCase))return 0d;
+                    if(!response.ContentType.StartsWith("application/octet-stream",StringComparison.OrdinalIgnoreCase))return 0d;
                     var buffer=new byte[Math.Min(limit,32768)];
                     var watch=Stopwatch.StartNew();
                     int total=0;
                     while(total<limit){
-                        int read=await stream.ReadAsync(buffer,youtube?total:0,Math.Min(limit-total,buffer.Length));
+                        int read=await stream.ReadAsync(buffer,0,Math.Min(limit-total,buffer.Length));
                         if(read==0)break;
-                        if(youtube){
-                            total+=read;
-                            string prefix=System.Text.Encoding.UTF8.GetString(buffer,0,total);
-                            if(prefix.Contains("YouTube")&&prefix.Contains("User-agent:"))return 1d;
-                            continue;
-                        }
                         total+=read;
                     }
-                    if(youtube||total!=limit)return 0d;
+                    if(total!=limit)return 0d;
                     return total*8d/Math.Max(.001,watch.Elapsed.TotalSeconds)/1000000d;
                 }
             }catch(WebException){return 0d;}
@@ -431,28 +525,71 @@ class App {
         request.Abort();
         return 0;
     }
-    static async Task<bool> InternetAvailable(){
-        var req=(HttpWebRequest)WebRequest.Create("https://www.gstatic.com/generate_204");
+    static bool closeAfterRecovery;
+    static int misses;
+    static bool everOnline;
+    static string NetworkError(Exception e){
+        var web=e as WebException;
+        string why=e.GetType().Name;
+        if(web!=null){
+            var response=web.Response as HttpWebResponse;
+            if(response!=null){using(response)return "HTTP "+(int)response.StatusCode;}
+            switch(web.Status){
+                case WebExceptionStatus.Timeout:why="тайм-аут";break;
+                case WebExceptionStatus.NameResolutionFailure:why="DNS: имя не разрешено";break;
+                case WebExceptionStatus.ProxyNameResolutionFailure:why="DNS прокси";break;
+                case WebExceptionStatus.ConnectFailure:why="нет подключения TCP";break;
+                case WebExceptionStatus.TrustFailure:why="сертификат TLS";break;
+                case WebExceptionStatus.SecureChannelFailure:why="ошибка TLS";break;
+                default:why=web.Status.ToString();break;
+            }
+        }
+        var socket=e.GetBaseException() as System.Net.Sockets.SocketException;
+        return why+(socket!=null?" "+socket.SocketErrorCode:"")+" 0x"+e.HResult.ToString("X8");
+    }
+    static async Task<string> CheckEndpoint(string url,bool youtube){
+        int timeout=youtube?3000:1800;
+        var req=(HttpWebRequest)WebRequest.Create(url);
         req.AllowAutoRedirect=false;
+        req.UserAgent="RazZapret/0.4.6";
         req.KeepAlive=false;
         req.CachePolicy=new System.Net.Cache.RequestCachePolicy(System.Net.Cache.RequestCacheLevel.NoCacheNoStore);
-        using(var timer=new System.Threading.Timer(_=>req.Abort(),null,1500,-1)){
+        var task=Task.Run(async delegate{
             try{
-                using(var response=(HttpWebResponse)await req.GetResponseAsync())
-                    return response.StatusCode==HttpStatusCode.NoContent;
-            }catch(WebException){return false;}
-        }
+                using(var response=(HttpWebResponse)await req.GetResponseAsync()){
+                    int code=(int)response.StatusCode;
+                    if(!youtube)return code==204?"OK":"HTTP "+code+" вместо 204";
+                    if(code!=200)return "HTTP "+code;
+                    using(var stream=response.GetResponseStream()){
+                        byte[] bytes=new byte[4096];
+                        int n=0;
+                        while(n<bytes.Length){
+                            int read=await stream.ReadAsync(bytes,n,bytes.Length-n);
+                            if(read==0)break;
+                            n+=read;
+                            string prefix=System.Text.Encoding.UTF8.GetString(bytes,0,n);
+                            if(prefix.Contains("YouTube")&&prefix.Contains("User-agent:"))return "OK";
+                        }
+                        return n==0?"HTTP 200: пустой ответ":"HTTP 200: неожиданный robots.txt";
+                    }
+                }
+            }catch(Exception e){return NetworkError(e);}
+        });
+        if(await Task.WhenAny(task,Task.Delay(timeout))==task)return await task;
+        System.Threading.ThreadPool.QueueUserWorkItem(_=>req.Abort());
+        return "тайм-аут "+timeout+" мс";
     }
     static void ApplyConnection(bool youtube,bool online,bool first){
-        // Give the network a second attempt at logon before displaying a failure.
-        if(first||checkingNetwork||offline==online||youtubeUnavailable!=(online&&!youtube))
-            Log("Сеть: интернет="+online+", YouTube="+youtube+", интервал="+PollSeconds(online)+" с");
-        checkingNetwork=first&&!online;
-        offline=!online&&!checkingNetwork;
-        youtubeUnavailable=online&&!youtube;
+        if(first){misses=0;everOnline=false;}
+        misses=online?0:Math.Min(3,misses+1);
+        if(online)everOnline=true;
+        offline=!online&&misses>=(everOnline?2:3);
+        checkingNetwork=!online&&!everOnline&&!offline;
+        if(online||offline)youtubeUnavailable=online&&!youtube;
     }
     static Task BeginMonitoring(){
         EndMonitoring();
+        AttachEngine(Active());
         monitoringNetwork=true;
         checkingNetwork=true;
         Status();
@@ -460,31 +597,37 @@ class App {
     }
     static async Task RefreshConnection(int generation,bool first){
         var watch=Stopwatch.StartNew();
-        bool youtube=false,online=false;
+        string yt="нет результата",google="пропуск",other="пропуск";
         try{
-            youtube=await DownloadSample(true)>0;
+            yt=await CheckEndpoint("https://www.youtube.com/robots.txt",true);
             if(generation!=networkGeneration)return;
-            online=youtube||await InternetAvailable();
-        }catch(Exception ex){LogFailure(ex);
-            Debug.WriteLine(ex.Message);
-        }
+            if(yt!="OK"){
+                var fallback=await Task.WhenAll(CheckEndpoint("https://www.gstatic.com/generate_204",false),
+                    CheckEndpoint("https://connectivitycheck.platform.hicloud.com/generate_204",false));
+                google=fallback[0];other=fallback[1];
+            }
+        }catch(Exception ex){LogFailure(ex);}
         if(generation!=networkGeneration)return;
-        if(!IsRunning()){EndMonitoring();Status();return;}
+        if(!IsRunning()){LostEngine();Status();return;}
+        bool youtube=yt=="OK",online=youtube||google=="OK"||other=="OK";
         ApplyConnection(youtube,online,first);
+        if(online&&closeAfterRecovery){closeAfterRecovery=false;ScheduleClose();}
+        Log("Сеть BAT="+(watchedBat??BatLabel(opt.activeBat))+" YouTube="+yt+" gstatic="+google+" HiCloud="+other+
+            " интернет="+online+" сбоев подряд="+misses+" время="+watch.ElapsedMilliseconds+" мс интервал="+PollSeconds(online)+" с");
         Status();
-        int delay=Math.Max(100,PollSeconds(online)*1000-(int)watch.ElapsedMilliseconds);
+        int delay=Math.Max(1000,PollSeconds(online)*1000-(int)watch.ElapsedMilliseconds);
         ScheduleNetworkCheck(generation,delay);
     }
     static async void ScheduleNetworkCheck(int generation,int delay){
         await Task.Delay(delay);
         if(generation!=networkGeneration)return;
-        if(!IsRunning()){EndMonitoring();Status();return;}
+        if(!IsRunning()){LostEngine();Status();return;}
         await RefreshConnection(generation,false);
     }
     static async Task<int> Probe(string url){
         try{
             var req=(HttpWebRequest)WebRequest.Create(url);
-            req.UserAgent="RazZapret/0.4.5";
+            req.UserAgent="RazZapret/0.4.6";
             req.KeepAlive=false;
             req.AllowAutoRedirect=false;
             var task=req.GetResponseAsync();
@@ -604,7 +747,7 @@ class App {
         if(active)await Start(opt.profile);
         throw new IOException("Обновление отменено. "+failure.Message);
     }
-    const string LauncherTag="0.4.5";
+    const string LauncherTag="0.4.6";
     // Compare the numeric version first, then alpha < beta < rc < stable.
     static Version Rank(string tag){
         var m=System.Text.RegularExpressions.Regex.Match(tag??"",
@@ -632,7 +775,7 @@ class App {
     static async Task<bool> Update(bool install,bool launcher){
         string repo=launcher?"ramslolx/razzapret":"Flowseal/zapret-discord-youtube";
         using(var web=new Client()){
-            web.Headers["User-Agent"]="RazZapret/0.4.5";
+            web.Headers["User-Agent"]="RazZapret/0.4.6";
             bool beta=launcher?opt.betaLauncher:opt.betaZapret;
             string url="https://api.github.com/repos/"+repo+(beta?"/releases?per_page=30":"/releases/latest");
             string raw=null;
@@ -644,7 +787,7 @@ class App {
             if(raw==null){
                 Info("Ждём сеть и повторяем запрос к GitHub…");
                 await Task.Delay(2500);
-                web.Headers["User-Agent"]="RazZapret/0.4.5";
+                web.Headers["User-Agent"]="RazZapret/0.4.6";
                 raw=await Task.Run(()=>web.DownloadString(url));
             }
             var releases=beta?json.Deserialize<Release[]>(raw):new[]{json.Deserialize<Release>(raw)};
@@ -713,9 +856,12 @@ class App {
         string msg=messages.Count==0?"Установлены актуальные версии":String.Join("\n",messages);
         Info(msg);
         if(launch){
-            if(!offline&&!checkingNetwork&&opt.selectedExe.Count==0&&opt.test&&(DateTime.UtcNow-opt.last).TotalDays>=7){await Compare();if(messages.Count>0)Info(msg);}
-            else if(!IsRunning())await Start(opt.profile);
-            if(!offline&&!checkingNetwork&&!pending&&messages.Count==0)ScheduleClose();
+            if(IsRunning()&&!offline&&!checkingNetwork&&opt.selectedExe.Count==0&&opt.test&&(DateTime.UtcNow-opt.last).TotalDays>=7){await Compare();if(messages.Count>0)Info(msg);}
+
+            if(IsRunning()&&!pending&&messages.Count==0){
+                if(offline||checkingNetwork)closeAfterRecovery=true;
+                else ScheduleClose();
+            }
         }
     }
 
@@ -1336,14 +1482,18 @@ class App {
                 }catch{return "Ошибка DNS";}
             }).ToArray();
             string[] results=await Task.WhenAll(checks);
+            var ytResult=await CheckEndpoint("https://www.youtube.com/robots.txt",true);
+            NetworkRow("Проверка данных YouTube",ytResult,ytResult=="OK");
+            Log("Диагностика YouTube="+ytResult);
             int i=0;
             foreach(string host in new[]{"api.github.com","discord.com","www.youtube.com"}){
-                string result=results[i++];NetworkRow(host,result,result.Contains("HTTPS ✓"));
+                string result=results[i++];Log("Диагностика "+host+" "+result);NetworkRow(host,result,result.Contains("HTTPS ✓"));
             }
             bool received=await udp;
+            Log("Диагностика UDP STUN="+received);
             NetworkRow("UDP · STUN",received?"Получен ответ stun.l.google.com":"Ответ не получен. Проверь подключение и повтори тест.",received);
             summary.Text="Измеряем скорость загрузки…";
-            double speed=await DownloadSample(false);
+            double speed=await DownloadSample();
             NetworkRow("Скорость сети",speed>0?"Загрузка ≈ "+speed.ToString("0.0")+" Мбит/с · OVH, 1 МиБ":"Не удалось измерить скорость загрузки. Повтори проверку.",speed>0);
             string bat=Active();
             if(bat!=null){opt.protocols[bat]=ProtocolLabel(results.Count(r=>r.Contains("HTTPS ✓")),received);Save();}
@@ -2218,8 +2368,10 @@ try {
                 if(opt.ready&&opt.shortcutAsked)Find<FrameworkElement>("Setup").Visibility=Visibility.Collapsed;
                 bool opened=false;
                 var monitor=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(2)};
-                monitor.Tick+=delegate{if(!busy&&!opt.removed){if(opt.vpn||paused)Run(WatchVpn);else Status();}};
-                win.Closed+=delegate{monitor.Stop();EndMonitoring();};
+                monitor.Tick+=delegate{if(!busy&&!opt.removed){if(monitoringNetwork&&EngineExited()){LostEngine();Status();}
+                    if(recoveryBat!=null)Run(RecoverEngine);
+                    else if(opt.vpn||paused)Run(WatchVpn);else Status();}};
+                win.Closed+=delegate{monitor.Stop();EndMonitoring();ReleaseEngine();};
                 win.ContentRendered+=delegate{
                     if(opened)return;
                     opened=true;

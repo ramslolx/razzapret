@@ -23,6 +23,19 @@ class PortableTests(unittest.TestCase):
             self.assertNotEqual(p.session_path(folder), path)
             self.assertEqual(p.session_path(folder, "../other.txt").parent, folder)
 
+    def test_network_confirmation(self):
+        self.assertFalse(p.confirmed_offline(2, False))
+        self.assertTrue(p.confirmed_offline(3, False))
+        self.assertFalse(p.confirmed_offline(1, True))
+        self.assertTrue(p.confirmed_offline(2, True))
+        with patch.object(p,"youtube_result",return_value="DNS"), patch.object(p,"internet_result",side_effect=["TLS","OK"]):
+            yt, online, msg = p.connection_state(None)
+            self.assertFalse(yt)
+            self.assertTrue(online)
+            self.assertIn("YouTube=DNS",msg)
+        with patch.object(p.subprocess,"check_output",return_value=b"User-agent: YouTube\n200"):
+            self.assertEqual(p.youtube_result(None),"OK")
+
     def test_journal(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp)/"logs"/"RazZapret.txt"
